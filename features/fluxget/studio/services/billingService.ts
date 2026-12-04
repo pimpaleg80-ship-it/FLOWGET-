@@ -88,7 +88,9 @@ export interface EventMemberDto {
 }
 
 function authHeaders(session?: StudioSession | null): Record<string, string> {
-  return session?.token ? { authorization: `Bearer ${session.token}` } : {};
+  return session?.token && session.token !== 'cookie-session'
+    ? { authorization: `Bearer ${session.token}` }
+    : {};
 }
 
 async function readJson<T>(res: Response, fallback: string): Promise<T> {

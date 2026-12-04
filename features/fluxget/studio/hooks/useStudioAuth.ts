@@ -61,12 +61,13 @@ export function useStudioAuth() {
     let active = true;
     fetch('/api/v1/auth/me', { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { ok?: boolean; data?: { email: string; full_name: string; role: 'admin' | 'photographer' } } | null) => {
-        if (active && json?.ok && json.data?.email && json.data.role !== 'admin') {
+      .then((json: { ok?: boolean; data?: { profile?: { email: string; full_name: string; role: 'admin' | 'photographer' } } } | null) => {
+        const p = json?.data?.profile;
+        if (active && json?.ok && p?.email && p.role !== 'admin') {
           const restored: StudioSession = {
             mode: 'api',
-            email: json.data.email,
-            displayName: json.data.full_name || json.data.email,
+            email: p.email,
+            displayName: p.full_name || p.email,
             token: 'cookie-session',
           };
           saveSession(restored);

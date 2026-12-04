@@ -205,10 +205,10 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
            WHERE s.status = 'ACTIVE' AND pl.price_paise > 0`,
         ),
         appCtx.db.query<{ month: string; gross_paise: number; count: number }>(
-          `SELECT SUBSTR(paid_at, 1, 7) AS month, COALESCE(SUM(expected_amount_paise), 0) AS gross_paise, COUNT(*) AS count
+          `SELECT SUBSTR(CAST(paid_at AS TEXT), 1, 7) AS month, COALESCE(SUM(expected_amount_paise), 0) AS gross_paise, COUNT(*) AS count
            FROM payment_requests
            WHERE status IN ('PAID', 'REFUND_PENDING', 'REFUNDED') AND paid_at IS NOT NULL
-           GROUP BY SUBSTR(paid_at, 1, 7)
+           GROUP BY SUBSTR(CAST(paid_at AS TEXT), 1, 7)
            ORDER BY month DESC LIMIT 12`,
         ),
         appCtx.db.query<{ plan_id: string; plan_name: string; gross_paise: number; count: number }>(

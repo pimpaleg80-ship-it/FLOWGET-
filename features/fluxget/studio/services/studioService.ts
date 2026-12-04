@@ -13,7 +13,7 @@ const CHUNK_SIZE = 1024 * 1024; // 1 MiB (4 * 256 KiB Drive multiple & well with
 const HASH_THRESHOLD_BYTES = 25 * 1024 * 1024;
 
 function headers(token?: string): Record<string, string> {
-  return token ? { authorization: `Bearer ${token}` } : {};
+  return token && token !== 'cookie-session' ? { authorization: `Bearer ${token}` } : {};
 }
 
 async function computeSha256Hex(file: File): Promise<string | undefined> {

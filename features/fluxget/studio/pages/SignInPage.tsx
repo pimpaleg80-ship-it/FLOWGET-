@@ -1,34 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, FolderUp, QrCode, ScanFace } from 'lucide-react';
-import { SiteFooter } from '../../site/components/SiteFooter.tsx';
+import { useNavigate } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import { SiteNav } from '../../site/components/SiteNav.tsx';
 import '../../site/site.css';
 import { useStudioAuth } from '../hooks/useStudioAuth.ts';
 import '../studio.css';
 
 type AuthPanelMode = 'signin' | 'signup' | 'forgot';
-
-const HIGHLIGHTS = [
-  {
-    Icon: FolderUp,
-    accent: 'var(--maroon)',
-    title: 'Upload once in original quality',
-    desc: 'Drop whole event folders without resizing or duplicate uploads.',
-  },
-  {
-    Icon: QrCode,
-    accent: 'var(--pink)',
-    title: 'Print-ready QR in one click',
-    desc: 'Share publicly or protect with a 4-digit PIN before publishing.',
-  },
-  {
-    Icon: ScanFace,
-    accent: 'var(--yellow)',
-    title: 'Optional guest selfie finder',
-    desc: 'Guests scan and find their own photos on your terms.',
-  },
-] as const;
 
 export function SignInPage() {
   const auth = useStudioAuth();
@@ -117,97 +95,29 @@ export function SignInPage() {
         <SiteNav />
       </div>
 
-      <main className="fg-studio flex flex-1 items-center py-12">
-        <div className="fg-wrap w-full">
-          <div className="grid w-full items-center gap-12 lg:grid-cols-[1.05fr_0.95fr]">
-            <div className="grid gap-6">
-              <div>
-                <span className="fg-eyebrow">Studio Portal</span>
-                <h1>
-                  Run every album with <em>one scan.</em>
-                </h1>
-                <p className="fg-lead">
-                  Sign in or create your photographer account to manage event albums, Google Drive storage, and QR galleries.
-                </p>
-              </div>
+      <main className="fg-studio flex flex-1 items-center justify-center bg-white px-5 py-12">
+        <section
+          aria-label="Account authentication"
+          className="w-full max-w-[380px]"
+        >
+          <div className="mb-7 text-center">
+            <h1 className="!m-0 !text-[28px] font-bold tracking-tight" style={{ color: 'var(--maroon)' }}>
+              {mode === 'signup'
+                ? 'Create account'
+                : mode === 'forgot'
+                  ? 'Reset password'
+                  : 'Sign in'}
+            </h1>
+            <p className="mt-1.5 mb-0 text-[14px]" style={{ color: 'var(--muted)' }}>
+              {mode === 'signup'
+                ? 'Start your FLUXGET studio account.'
+                : mode === 'forgot'
+                  ? 'We will send a reset link to your email.'
+                  : 'Access your FLUXGET studio.'}
+            </p>
+          </div>
 
-              <div className="grid gap-3.5">
-                {HIGHLIGHTS.map(({ Icon, accent, title, desc }) => (
-                  <div key={title} className="fg-studio-card flex items-start gap-4 p-4">
-                    <span
-                      className="grid h-10 w-10 shrink-0 place-items-center rounded-full"
-                      style={{
-                        background: accent === 'var(--yellow)' ? 'var(--yellow)' : 'var(--blush)',
-                        color: 'var(--maroon)',
-                      }}
-                    >
-                      <Icon size={18} aria-hidden="true" />
-                    </span>
-                    <div>
-                      <div className="text-[16px] font-semibold" style={{ color: 'var(--maroon)' }}>
-                        {title}
-                      </div>
-                      <p className="m-0 text-[14px]" style={{ color: 'var(--muted)' }}>
-                        {desc}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <section
-              aria-label="Account authentication"
-              className="fg-studio-card !rounded-[28px] p-6 sm:p-8"
-              style={{ boxShadow: '0 24px 60px -30px rgba(74, 6, 27, 0.2)' }}
-            >
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="!m-0 text-[24px] font-bold">
-                    {mode === 'signup'
-                      ? 'Create studio account'
-                      : mode === 'forgot'
-                        ? 'Reset password'
-                        : 'Welcome back'}
-                  </h2>
-                  <p className="mt-1 mb-0 text-[14px]" style={{ color: 'var(--muted)' }}>
-                    Create albums, upload photos, and share QR passes.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <span className="fg-studio-chip live">Photographer Studio</span>
-                </div>
-              </div>
-
-              {mode !== 'forgot' && (
-                <div
-                  className="mb-4 inline-flex w-full rounded-full p-1"
-                  style={{ background: 'var(--blush)' }}
-                  role="tablist"
-                  aria-label="Authentication mode"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'signin'}
-                    className={`fg-btn flex-1 !border-0 !py-2 !text-[13px] ${mode === 'signin' ? 'pri' : '!bg-transparent'}`}
-                    onClick={() => switchMode('signin')}
-                  >
-                    Sign in
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'signup'}
-                    className={`fg-btn flex-1 !border-0 !py-2 !text-[13px] ${mode === 'signup' ? 'pri' : '!bg-transparent'}`}
-                    onClick={() => switchMode('signup')}
-                  >
-                    Create account
-                  </button>
-                </div>
-              )}
-
-              <form className="grid gap-4" onSubmit={(e) => void handleSubmit(e)} noValidate>
+          <form className="grid gap-4" onSubmit={(e) => void handleSubmit(e)} noValidate>
                 {mode === 'signup' && (
                   <div className="grid gap-1.5">
                     <label htmlFor="signin-name" className="text-[13.5px] font-semibold">
@@ -312,58 +222,50 @@ export function SignInPage() {
                   </p>
                 )}
 
+            <button
+              type="submit"
+              disabled={submitting}
+              className="fg-btn pri flex w-full items-center justify-center gap-2 !py-2.5"
+            >
+              {submitting
+                ? 'Please wait…'
+                : mode === 'signup'
+                  ? 'Create account'
+                  : mode === 'forgot'
+                    ? 'Send reset link'
+                    : 'Sign in'}
+            </button>
+          </form>
+
+          <div className="mt-6 text-center text-[13.5px]" style={{ color: 'var(--muted)' }}>
+            {mode === 'signin' ? (
+              <>
+                Don&apos;t have an account?{' '}
                 <button
-                  type="submit"
-                  disabled={submitting}
-                  className="fg-btn flex w-full items-center justify-center gap-2 !py-2.5"
+                  type="button"
+                  onClick={() => switchMode('signup')}
+                  className="!border-0 !bg-transparent !p-0 font-semibold underline underline-offset-4"
+                  style={{ color: 'var(--maroon)' }}
                 >
-                  {submitting
-                    ? 'Please wait…'
-                    : mode === 'signup'
-                      ? 'Create account'
-                      : mode === 'forgot'
-                        ? 'Send reset link'
-                        : 'Sign in'}
+                  Create account
                 </button>
-
-                {mode === 'forgot' && (
-                  <button
-                    type="button"
-                    onClick={() => switchMode('signin')}
-                    className="!border-0 !bg-transparent !py-1 !text-[13px] underline underline-offset-4"
-                  >
-                    Back to sign in
-                  </button>
-                )}
-              </form>
-
-              <div
-                className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-[13px]"
-                style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
-              >
-                <Link
-                  to="/pricing"
-                  className="font-semibold underline underline-offset-4 hover:opacity-80"
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('signin')}
+                  className="!border-0 !bg-transparent !p-0 font-semibold underline underline-offset-4"
                   style={{ color: 'var(--maroon)' }}
                 >
-                  View Plans &amp; Pricing
-                </Link>
-                <Link
-                  to="/admin"
-                  className="font-semibold underline underline-offset-4 hover:opacity-80"
-                  style={{ color: 'var(--maroon)' }}
-                >
-                  Open Admin Console
-                </Link>
-              </div>
-            </section>
+                  Sign in
+                </button>
+              </>
+            )}
           </div>
-        </div>
+        </section>
       </main>
-
-      <div className="fg-site !min-h-0">
-        <SiteFooter />
-      </div>
     </div>
   );
 }

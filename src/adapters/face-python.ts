@@ -1,0 +1,75 @@
+import type {
+  ExtractedFace,
+  FaceCandidateInput,
+  FaceMatchResult,
+  FaceSearchProvider,
+} from '../ports/face-search.ts';
+
+export class PythonFaceSearchClient implements FaceSearchProvider {
+  readonly providerName = 'python_local';
+  private baseUrl: string;
+
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+  }
+
+  async health(): Promise<{ ok: boolean; modelsReady: boolean }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(3000) });
+      if (!res.ok) return { ok: false, modelsReady: false };
+      const body = (await res.json()) as { ok?: boolean; models_ready?: boolean };
+      return { ok: Boolean(body.ok), modelsReady: Boolean(body.models_ready) };
+    } catch {
+      return { ok: false, modelsReady: false };
+    }
+  }
+
+  async extractFaces(imageBuffer: Buffer, filename = 'photo.jpg'): Promise<ExtractedFace[]> {
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(imageBuffer)], { type: 'image/jpeg' }), filename);
+    const res = await fetch(`${this.baseUrl}/v1/extract`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Python face service /v1/extract failed (${res.status}): ${await res.text()}`);
+    }
+    const data = (await res.json()) as {
+      faces: Array<{ bbox: number[]; det_score: number; embedding: number[] }>;
+    };
+    return data.faces.map((f) => ({
+      bbox: f.bbox,
+      detScore: f.det_score,
+      embedding: f.embedding,
+    }));
+  }
+
+  async searchSelfie(
+    selfieBuffer: Buffer,
+    candidates: FaceCandidateInput[],
+    threshold: number,
+  ): Promise<{ selfieFacesDetected: number; matches: FaceMatchResult[] }> {
+    const form = new FormData();
+    form.append('selfie', new Blob([new Uint8Array(selfieBuffer)], { type: 'image/jpeg' }), 'selfie.jpg');
+    form.append('candidates_json', JSON.stringify(candidates));
+    form.append('threshold', String(threshold));
+
+    const res = await fetch(`${this.baseUrl}/v1/search`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Python face service /v1/search failed (${res.status}): ${await res.text()}`);
+    }
+    const data = (await res.json()) as {
+      selfie_faces_detected: number;
+      matches: FaceMatchResult[];
+    };
+    return {
+      selfieFacesDetected: data.selfie_faces_detected,
+      matches: data.matches,
+    };
+  }
+}

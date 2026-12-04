@@ -1,0 +1,654 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  Calendar,
+  Check,
+  CheckSquare,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Lock,
+  MapPin,
+  Play,
+  ScanFace,
+  Search,
+  ShieldAlert,
+  Square,
+  X,
+} from 'lucide-react';
+import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
+import { sizeOf } from '../../shared/utils/format.ts';
+import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
+import * as publicAlbumService from '../services/publicAlbumService.ts';
+import '../studio.css';
+
+function formatDuration(ms: number | null): string {
+  if (!ms || ms <= 0) return 'Video';
+  const sec = Math.floor(ms / 1000);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+export function PublicAlbumPage() {
+  const { shareToken = '' } = useParams<{ shareToken: string }>();
+
+  const [lookup, setLookup] = useState<publicAlbumService.PublicAlbumLookup | null>(null);
+  const [loadingLookup, setLoadingLookup] = useState(true);
+  const [pin, setPin] = useState('');
+  const [contact, setContact] = useState('');
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
+  const [items, setItems] = useState<StudioMediaItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [query, setQuery] = useState<MediaQueryOptions>({ page: 1, limit: 40, type: 'all', sort: 'newest', q: '' });
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [selfieOpen, setSelfieOpen] = useState(false);
+  const [selfieFilterIds, setSelfieFilterIds] = useState<string[] | null>(null);
+  const [selfieDisclaimer, setSelfieDisclaimer] = useState<string | null>(null);
+  const [selfieBusy, setSelfieBusy] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.style.backgroundColor = '#ffffff';
+  }, []);
+
+  const loadLookup = useCallback(async () => {
+    if (!shareToken) return;
+    setLoadingLookup(true);
+    try {
+      const res = await publicAlbumService.fetchPublicAlbum(shareToken);
+      setLookup(res);
+    } finally {
+      setLoadingLookup(false);
+    }
+  }, [shareToken]);
+
+  useEffect(() => {
+    if (!shareToken) return;
+    let active = true;
+    publicAlbumService
+      .fetchPublicAlbum(shareToken)
+      .then((res) => {
+        if (active) setLookup(res);
+      })
+      .finally(() => {
+        if (active) setLoadingLookup(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shareToken]);
+
+  useEffect(() => {
+    if (!shareToken || !lookup?.ok || !lookup.unlocked) return;
+    let active = true;
+    const append = (query.page ?? 1) > 1;
+    publicAlbumService
+      .listPublicMedia(shareToken, query)
+      .then((res) => {
+        if (!active) return;
+        setItems((prev) => (append ? [...prev, ...res.items] : res.items));
+        setTotal(res.total);
+        setHasMore(res.has_more);
+        setMediaError(null);
+      })
+      .catch((err) => {
+        if (active) setMediaError(err instanceof Error ? err.message : 'Failed to load gallery');
+      })
+      .finally(() => {
+        if (active) setMediaLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shareToken, lookup?.ok, lookup?.unlocked, query]);
+
+  const handlePinSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pin.trim()) return;
+    setUnlockError(null);
+    setUnlockBusy(true);
+    const res = await publicAlbumService.unlockPublicAlbumWithPin(shareToken, pin.trim());
+    setUnlockBusy(false);
+    if (!res.ok) {
+      setUnlockError(res.error ?? 'Incorrect PIN');
+      return;
+    }
+    await loadLookup();
+  };
+
+  const handleOtpRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!contact.trim()) return;
+    setUnlockError(null);
+    setUnlockBusy(true);
+    const res = await publicAlbumService.requestPublicAlbumOtp(shareToken, contact.trim());
+    setUnlockBusy(false);
+    if (!res.ok || !res.challengeId) {
+      setUnlockError(res.error ?? 'Could not send verification code');
+      return;
+    }
+    setOtpChallengeId(res.challengeId);
+  };
+
+  const handleOtpVerify = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!otpChallengeId || !otpCode.trim()) return;
+    setUnlockError(null);
+    setUnlockBusy(true);
+    const res = await publicAlbumService.verifyPublicAlbumOtp(shareToken, otpChallengeId, otpCode.trim());
+    setUnlockBusy(false);
+    if (!res.ok) {
+      setUnlockError(res.error ?? 'Invalid verification code');
+      return;
+    }
+    await loadLookup();
+  };
+
+  const handleSelfieUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setNotice(null);
+    setSelfieBusy(true);
+    try {
+      const res = await publicAlbumService.searchPublicSelfie(shareToken, file);
+      setSelfieFilterIds(res.matchedIds);
+      setSelfieDisclaimer(res.disclaimer);
+      setSelfieOpen(false);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Selfie search failed');
+    } finally {
+      setSelfieBusy(false);
+    }
+  };
+
+  const handleZipDownload = async (ids?: string[]) => {
+    if (!lookup?.album) return;
+    setZipBusy(true);
+    setNotice(null);
+    try {
+      await publicAlbumService.downloadPublicZip(shareToken, lookup.album.title, ids);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  if (loadingLookup) {
+    return (
+      <div className="fg-studio grid min-h-screen place-items-center px-4">
+        <div className="fg-studio-card grid max-w-md gap-3 p-8 text-center">
+          <div className="fg-logo mx-auto">
+            FLUX<b>GET</b>
+          </div>
+          <div className="text-[15px] font-semibold" style={{ color: 'var(--muted)' }}>
+            Opening gallery…
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!lookup?.ok || !lookup.album) {
+    return (
+      <div className="fg-studio grid min-h-screen place-items-center px-4">
+        <div className="fg-studio-card grid max-w-md gap-4 !rounded-[28px] p-8 text-center">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-full" style={{ background: 'var(--blush)', color: 'var(--maroon)' }}>
+            <ShieldAlert size={22} aria-hidden="true" />
+          </div>
+          <h1 className="!m-0 !text-[24px]">
+            {lookup?.status === 410 ? 'Gallery link unavailable' : 'Album not accessible'}
+          </h1>
+          <p className="m-0 text-[14px]" style={{ color: 'var(--muted)' }}>
+            {lookup?.errorMessage ?? 'This QR link is invalid, expired, or has been revoked by the photographer.'}
+          </p>
+          <Link to="/" className="fg-btn pri mx-auto !px-5 !py-2.5">
+            Go to FLUXGET
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const album = lookup.album;
+  if (!lookup.unlocked) {
+    return (
+      <div className="fg-studio grid min-h-screen place-items-center px-4">
+        <div className="fg-studio-card grid w-full max-w-md gap-4 !rounded-[28px] p-8">
+          <div className="flex items-center justify-between">
+            <div className="fg-logo">
+              FLUX<b>GET</b>
+            </div>
+            <span className="fg-studio-chip">
+              <Lock size={12} aria-hidden="true" />
+              Protected album
+            </span>
+          </div>
+          <div>
+            <h1 className="!m-0 !text-[24px]">{album.title}</h1>
+            <p className="mt-1 mb-0 text-[13.5px]" style={{ color: 'var(--muted)' }}>
+              {album.event_date}
+              {album.location ? ` · ${album.location}` : ''}
+            </p>
+          </div>
+
+          {lookup.protection === 'pin' && (
+            <form className="grid gap-3" onSubmit={(e) => void handlePinSubmit(e)}>
+              <label className="grid gap-1.5 text-[13px] font-semibold">
+                Enter album PIN
+                <input
+                  type="password"
+                  required
+                  className="fg-studio-input"
+                  placeholder="4–12 digit PIN"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+              </label>
+              {unlockError && (
+                <div className="text-[12.5px] font-semibold text-rose-700" role="alert">
+                  {unlockError}
+                </div>
+              )}
+              <button type="submit" disabled={unlockBusy} className="fg-btn pri w-full !py-2.5">
+                {unlockBusy ? 'Verifying…' : 'Open gallery'}
+              </button>
+            </form>
+          )}
+
+          {lookup.protection === 'otp' && !otpChallengeId && (
+            <form className="grid gap-3" onSubmit={(e) => void handleOtpRequest(e)}>
+              <label className="grid gap-1.5 text-[13px] font-semibold">
+                Email or phone for one-time code
+                <input
+                  required
+                  className="fg-studio-input"
+                  placeholder="guest@example.com"
+                  value={contact}
+                  onChange={(e) => setContact(e.target.value)}
+                />
+              </label>
+              {unlockError && (
+                <div className="text-[12.5px] font-semibold text-rose-700" role="alert">
+                  {unlockError}
+                </div>
+              )}
+              <button type="submit" disabled={unlockBusy} className="fg-btn pri w-full !py-2.5">
+                {unlockBusy ? 'Sending code…' : 'Send verification code'}
+              </button>
+            </form>
+          )}
+
+          {lookup.protection === 'otp' && otpChallengeId && (
+            <form className="grid gap-3" onSubmit={(e) => void handleOtpVerify(e)}>
+              <label className="grid gap-1.5 text-[13px] font-semibold">
+                Enter 6-digit code
+                <input
+                  required
+                  maxLength={6}
+                  className="fg-studio-input"
+                  placeholder="123456"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                />
+              </label>
+              {unlockError && (
+                <div className="text-[12.5px] font-semibold text-rose-700" role="alert">
+                  {unlockError}
+                </div>
+              )}
+              <button type="submit" disabled={unlockBusy} className="fg-btn pri w-full !py-2.5">
+                {unlockBusy ? 'Checking…' : 'Unlock gallery'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const displayedItems =
+    selfieFilterIds !== null ? items.filter((i) => selfieFilterIds.includes(i.id)) : items;
+
+  const visibleIdSet = new Set(displayedItems.map((i) => i.id));
+  const activeSelected = Array.from(selectedIds).filter((id) => visibleIdSet.has(id));
+  const allSelected = displayedItems.length > 0 && activeSelected.length === displayedItems.length;
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (allSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(displayedItems.map((i) => i.id)));
+  };
+
+  return (
+    <div className="fg-studio min-h-screen">
+      <header className="fg-nav">
+        <div className="fg-wrap flex min-h-[64px] flex-wrap items-center justify-between gap-3 py-2.5">
+          <Link to="/" className="fg-logo">
+            FLUX<b>GET</b>
+          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {album.face_search_enabled && (
+              <button
+                type="button"
+                className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
+                onClick={() => setSelfieOpen((v) => !v)}
+              >
+                <ScanFace size={15} aria-hidden="true" />
+                Find my photos
+              </button>
+            )}
+            {album.downloads_enabled && items.length > 0 && (
+              <button
+                type="button"
+                disabled={zipBusy}
+                className="fg-btn pri flex items-center gap-1.5 !px-4 !py-2 !text-[13px]"
+                onClick={() =>
+                  void handleZipDownload(activeSelected.length > 0 ? activeSelected : undefined)
+                }
+              >
+                <Download size={14} aria-hidden="true" />
+                {zipBusy
+                  ? 'Preparing ZIP…'
+                  : activeSelected.length > 0
+                    ? `Download (${activeSelected.length}) ZIP`
+                    : 'Download All ZIP'}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="fg-wrap grid gap-5 py-7">
+        <section className="fg-studio-card grid gap-3 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <span className="fg-eyebrow !mb-1 capitalize">{album.event_type} album</span>
+              <h1 className="!m-0 !text-[28px]">{album.title}</h1>
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-[13px]" style={{ color: 'var(--muted)' }}>
+                <span className="inline-flex items-center gap-1">
+                  <Calendar size={13} aria-hidden="true" />
+                  {album.event_date}
+                </span>
+                {album.location && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin size={13} aria-hidden="true" />
+                    {album.location}
+                  </span>
+                )}
+                <span>
+                  {album.image_count} photos · {album.video_count} videos (
+                  {sizeOf(album.total_bytes / (1024 * 1024))})
+                </span>
+              </div>
+              {album.description && (
+                <p className="mt-2 mb-0 text-[14px]" style={{ color: 'var(--muted)' }}>
+                  {album.description}
+                </p>
+              )}
+            </div>
+
+            {!album.downloads_enabled && (
+              <span className="fg-studio-chip">View-only gallery (downloads disabled)</span>
+            )}
+          </div>
+
+          {selfieOpen && (
+            <div
+              className="grid gap-2.5 rounded-2xl border p-4"
+              style={{ borderColor: 'var(--line)', background: 'var(--blush)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13.5px] font-bold" style={{ color: 'var(--maroon)' }}>
+                  Snap or choose a selfie to find matching photos
+                </span>
+                <button type="button" className="fg-btn !h-7 !w-7 !p-0" onClick={() => setSelfieOpen(false)}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={selfieBusy}
+                onChange={(e) => void handleSelfieUpload(e.target.files?.[0])}
+              />
+            </div>
+          )}
+
+          {selfieFilterIds !== null && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-[13px]"
+              style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}
+            >
+              <span>
+                Showing {displayedItems.length} candidate selfie match{displayedItems.length === 1 ? '' : 'es'}.{' '}
+                {selfieDisclaimer}
+              </span>
+              <button
+                type="button"
+                className="fg-btn !px-3 !py-1 !text-[12px]"
+                onClick={() => setSelfieFilterIds(null)}
+              >
+                Show all media
+              </button>
+            </div>
+          )}
+
+          {notice && (
+            <div
+              role="alert"
+              className="rounded-xl px-3.5 py-2 text-[13px] font-semibold text-rose-800"
+              style={{ background: '#fff1f2' }}
+            >
+              {notice}
+            </div>
+          )}
+        </section>
+
+        <section className="fg-studio-card grid gap-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {album.downloads_enabled && displayedItems.length > 0 && (
+                <button
+                  type="button"
+                  className="fg-btn flex items-center gap-1.5 !px-3 !py-1.5 !text-[12px]"
+                  onClick={toggleAll}
+                >
+                  {allSelected ? <CheckSquare size={13} aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
+                  {allSelected ? 'Deselect all' : 'Select all'}
+                </button>
+              )}
+              <span className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>
+                {displayedItems.length} of {total} shown
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-44 sm:w-52">
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--muted)' }}
+                />
+                <input
+                  aria-label="Search gallery"
+                  className="fg-studio-input !min-h-[36px] !pl-8 !py-1 text-[13px]"
+                  placeholder="Search filename…"
+                  value={query.q ?? ''}
+                  onChange={(e) => setQuery((prev) => ({ ...prev, q: e.target.value, page: 1 }))}
+                />
+              </div>
+
+              <select
+                aria-label="Filter media"
+                className="fg-studio-input !w-auto !min-h-[36px] !py-1 text-[12.5px]"
+                value={query.type ?? 'all'}
+                onChange={(e) => setQuery((prev) => ({ ...prev, type: e.target.value as 'all' | 'image' | 'video', page: 1 }))}
+              >
+                <option value="all">All</option>
+                <option value="image">Photos</option>
+                <option value="video">Videos</option>
+              </select>
+
+              <select
+                aria-label="Sort gallery"
+                className="fg-studio-input !w-auto !min-h-[36px] !py-1 text-[12.5px]"
+                value={query.sort ?? 'newest'}
+                onChange={(e) => setQuery((prev) => ({ ...prev, sort: e.target.value as 'newest' | 'oldest' | 'filename', page: 1 }))}
+              >
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="filename">Name A–Z</option>
+              </select>
+            </div>
+          </div>
+
+          {mediaError && (
+            <div className="rounded-xl p-3 text-[13px] text-rose-800" style={{ background: '#fff1f2' }}>
+              {mediaError}
+            </div>
+          )}
+
+          {mediaLoading && items.length === 0 ? (
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="aspect-[4/3] animate-pulse rounded-2xl border"
+                  style={{ borderColor: 'var(--line)', background: 'var(--blush)' }}
+                />
+              ))}
+            </div>
+          ) : displayedItems.length > 0 ? (
+            <>
+              <div className="columns-2 gap-3.5 space-y-3.5 sm:columns-3 lg:columns-4">
+                {displayedItems.map((item, idx) => {
+                  const isVideo = item.media_type === 'video' || item.mime_type.startsWith('video/');
+                  const isSelected = selectedIds.has(item.id);
+                  const thumbSrc = item.thumbnail_url || item.preview_url;
+
+                  return (
+                    <article
+                      key={item.id}
+                      className="group relative break-inside-avoid overflow-hidden rounded-2xl border bg-white"
+                      style={{
+                        borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
+                        borderWidth: isSelected ? '2px' : '1.5px',
+                      }}
+                    >
+                      <div
+                        className="relative cursor-pointer overflow-hidden"
+                        style={{ background: 'var(--blush)' }}
+                        onClick={() => setLightboxIndex(idx)}
+                      >
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={item.original_filename}
+                            className="w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="grid aspect-[4/3] place-items-center" style={{ color: 'var(--muted)' }}>
+                            {isVideo ? <Film size={24} aria-hidden="true" /> : <ImageIcon size={24} aria-hidden="true" />}
+                          </div>
+                        )}
+
+                        {isVideo && (
+                          <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                            <Play size={10} fill="currentColor" aria-hidden="true" />
+                            {formatDuration(item.video_duration_ms)}
+                          </span>
+                        )}
+
+                        {album.downloads_enabled && (
+                          <button
+                            type="button"
+                            aria-label={isSelected ? `Deselect ${item.original_filename}` : `Select ${item.original_filename}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSelect(item.id);
+                            }}
+                            className="absolute left-2 top-2 !grid h-7 w-7 place-items-center !rounded-full !border !p-0 shadow-sm"
+                            style={{
+                              background: isSelected ? 'var(--maroon)' : 'rgba(255,255,255,0.9)',
+                              borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
+                              color: isSelected ? '#ffffff' : 'var(--maroon)',
+                            }}
+                          >
+                            {isSelected ? <Check size={13} aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 px-3 py-2">
+                        <span className="truncate text-[12px] font-medium" style={{ color: 'var(--muted)' }}>
+                          {item.original_filename}
+                        </span>
+                        {album.downloads_enabled && (
+                          <a
+                            href={item.download_url}
+                            download={item.original_filename}
+                            aria-label={`Download ${item.original_filename}`}
+                            className="grid h-7 w-7 shrink-0 place-items-center rounded-full hover:bg-[var(--blush)]"
+                            style={{ color: 'var(--maroon)' }}
+                          >
+                            <Download size={13} aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {hasMore && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    disabled={mediaLoading}
+                    className="fg-btn !px-6 !py-2"
+                    onClick={() => setQuery((prev) => ({ ...prev, page: (prev.page ?? 1) + 1 }))}
+                  >
+                    {mediaLoading ? 'Loading…' : `Load more (${items.length} of ${total})`}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="py-12 text-center text-[14px]" style={{ color: 'var(--muted)' }}>
+              No photos or videos match this filter yet.
+            </p>
+          )}
+        </section>
+      </main>
+
+      <MediaLightboxModal
+        items={displayedItems}
+        index={lightboxIndex}
+        downloadsEnabled={album.downloads_enabled}
+        canDelete={false}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={(next) => setLightboxIndex(next)}
+      />
+    </div>
+  );
+}

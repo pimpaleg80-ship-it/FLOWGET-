@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FluxGet Admin</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.fx{--bg:#efefed;--glass:rgba(255,255,255,.64);--glass2:rgba(255,255,255,.8);--line:rgba(17,17,17,.09);--line2:rgba(17,17,17,.17);--well:rgba(17,17,17,.06);--text:#121212;--muted:#4f4f4c;--faint:#636360;--pill:#121212;--onpill:#f6f6f4;--up:#22735c;--down:#b1412a;--warn:#85580a;--warnbg:#f5ead2;--shadow:0 22px 44px -30px rgba(0,0,0,.25);color-scheme:light;background:var(--bg);color:var(--text);font-family:'Urbanist','Avenir Next','Segoe UI',ui-sans-serif,system-ui,sans-serif;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;min-height:100vh}
+.fx[data-theme=dark]{--bg:#0b0b0b;--glass:rgba(255,255,255,.05);--glass2:rgba(255,255,255,.09);--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.17);--well:rgba(255,255,255,.07);--text:#ededeb;--muted:#a9a9a5;--faint:#8e8e8a;--pill:#ededeb;--onpill:#111;--up:#6fd3b0;--down:#f2937c;--warn:#e8bd62;--warnbg:rgba(232,189,98,.14);--shadow:0 24px 48px -30px #000;color-scheme:dark}
+body{margin:0}.fx *{box-sizing:border-box}.fx button{cursor:pointer;font:inherit;color:inherit;border:0;background:none}.fx :focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.fx-pane{border-radius:22px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line),var(--shadow);min-width:0}
+.fx-well{background:var(--well)}.fx-m{color:var(--muted)}.fx-f{color:var(--faint)}
+.fx-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;padding:0 15px;border-radius:999px;background:var(--glass2)!important;box-shadow:inset 0 0 0 1px var(--line2);font-weight:600;font-size:13px;white-space:nowrap;transition:background .2s}
+.fx-btn:hover{background:var(--well)!important}.fx-btn:disabled{opacity:.45;cursor:not-allowed}
+.fx-btn.fx-ink{background:var(--pill)!important;color:var(--onpill);box-shadow:none}.fx-btn.fx-ink:hover{opacity:.88}
+.fx-sm{height:30px;padding:0 11px;font-size:12px}
+.fx-in{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--glass2);box-shadow:inset 0 0 0 1px var(--line2);color:var(--text);font:inherit}
+.fx-in:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--text)}textarea.fx-in{height:auto;padding:12px 14px;resize:vertical}
+.fx-av{display:inline-grid;place-items:center;flex:none;border-radius:50%;font-weight:700;font-size:11px;width:32px;height:32px;background:var(--well)}
+.fx-row:hover{background:var(--well)}
+@keyframes fx-shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}.fx-shake{animation:fx-shake .4s}
+@keyframes fx-in{from{opacity:0;transform:translateY(10px)}}.fx-rise{animation:fx-in .5s cubic-bezier(.16,1,.3,1)}
+@media(prefers-reduced-motion:reduce){.fx-shake,.fx-rise{animation:none}}
+</style>
+</head>
+<body>
+<div id="app" class="fx" data-theme="light"></div>
+<div id="toast" class="fx-t pointer-events-none fixed inset-x-3 bottom-5 z-50 flex justify-center" role="status" aria-live="polite"></div>
+<script>
+const TTL=7*864e5, PLANS=["Free","Pro","Ultra"];
+const GIFTS=["Netflix","Spotify Premium","Amazon Prime","YouTube Premium","Disney+ Hotstar"];
+const TABS=[["overview","Overview","grid"],["users","Users","users"],["storage","Storage","drive"],["billing","Plans & payments","card"],["notify","Notify","bell"],["gifts","Gifts","gift"]];
+const IC={
+shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+grid:'<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+drive:'<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/>',
+card:'<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>',
+bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/>',
+moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+out:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+trash:'<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+ban:'<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+check:'<path d="M20 6 9 17l-5-5"/>',
+clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+key:'<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>'};
+const ico=(n,s=15,x="")=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="${x}">${IC[n]}</svg>`;
+
+const RAW=[["Aarav Mehta","Ultra",[2,10,30,40,55,60,70,80,90,100,120,150,160,167.98]],["Diya Kapoor","Pro",[5,20,24,33,48,64,72,96,140]],["Rohan Patil","Free",[3,26,50,100,130]],["Sneha Iyer","Pro",[12,36,60,110,130,158]],["Kabir Singh","Free",[1,20,70,90]],["Isha Nair","Ultra",[8,12,16,44,90,100,118,160]],["Vihaan Shah","Free",[150]],["Meera Joshi","Pro",[18,42,66,88,150]],["Arjun Rao","Free",[6,30,90,120,140,160]],["Tanvi Desai","Free",[28]]];
+function seed(){const now=Date.now();let n=0;return RAW.map(([name,plan,hrs],i)=>({id:"u"+(i+1),name,plan,active:i!==6,email:name.split(" ")[0].toLowerCase()+"@mail.com",files:hrs.map(h=>{n++;return{id:"f"+n,name:`IMG_${1000+n*7}.jpg`,mb:12+((n*29)%70),up:now-h*36e5}})}))}
+
+const S={dark:false,tab:"overview",now:Date.now(),users:seed(),
+plans:{Free:{price:0,cap:250},Pro:{price:199,cap:2048},Ultra:{price:499,cap:10240}},
+txns:[["t1","Aarav Mehta","Ultra",499,"Dec 01"],["t2","Diya Kapoor","Pro",199,"Dec 01"],["t3","Sneha Iyer","Pro",199,"Nov 28"],["t4","Isha Nair","Ultra",499,"Nov 26"],["t5","Meera Joshi","Pro",199,"Nov 24"]].map(([id,user,plan,amount,date])=>({id,user,plan,amount,date,refunded:false})),
+notes:[],gifts:[],q:"",planF:"All",sel:"u1",aud:"all",picked:new Set(),nTitle:"",nMsg:"",gUser:"",gSvc:GIFTS[0],gMonths:1,anim:true};
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const inr=n=>"₹"+Math.round(n).toLocaleString("en-IN");
+const sizeOf=mb=>mb>=1024?(mb/1024).toFixed(2)+" GB":Math.round(mb)+" MB";
+const initials=s=>s.split(" ").slice(0,2).map(w=>w[0]).join("").toUpperCase();
+function countdown(ms){if(ms<=0)return"deleting…";const d=Math.floor(ms/864e5),h=Math.floor(ms%864e5/36e5),m=Math.floor(ms%36e5/6e4),s=Math.floor(ms%6e4/1e3);return d>0?`${d}d ${h}h left`:h>0?`${h}h ${m}m left`:`${m}m ${s}s left`}
+const used=u=>u.files.reduce((s,f)=>s+f.mb,0);
+const cap=u=>S.plans[u.plan].cap, ratio=u=>used(u)/cap(u);
+const soonest=u=>u.files.length?Math.min(...u.files.map(f=>f.up+TTL))-S.now:null;
+const live=()=>S.users.map(u=>({...u,files:u.files.filter(f=>f.up+TTL>S.now)}));
+
+let tt;function toast(m){const t=$("#toast");t.innerHTML=`<div class="fx-rise flex items-center gap-2.5 rounded-full py-2.5 pl-2.5 pr-4 text-[13.5px] font-semibold" style="background:var(--pill);color:var(--onpill);font-family:Urbanist,sans-serif"><span class="grid h-[22px] w-[22px] place-items-center rounded-full" style="background:var(--onpill);color:var(--pill)">${ico("check",13)}</span>${esc(m)}</div>`;clearTimeout(tt);tt=setTimeout(()=>t.innerHTML="",2600)}
+
+const TH="whitespace-nowrap border-b border-[var(--line)] px-3.5 py-2.5 text-left text-xs font-semibold fx-m", TD="whitespace-nowrap px-3.5 py-2.5";
+const bar=(v,hot,x="")=>`<span class="fx-well block h-2 w-full overflow-hidden rounded-full" role="img" aria-label="${Math.round(v*100)}% used"><span ${x} class="block h-full rounded-full" style="width:${Math.min(100,v*100)}%;background:${hot?"var(--down)":"var(--text)"}"></span></span>`;
+const pane=(title,sub,body,{action="",cls=""}={})=>`<section class="fx-pane p-5 max-sm:p-4 ${cls}">${title?`<header class="mb-4 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-[16px] font-semibold">${title}</h2>${sub?`<p class="fx-f mt-0.5 text-[12.5px]">${sub}</p>`:""}</div>${action}</header>`:""}${body}</section>`;
+const stat=(l,v,m)=>`<div class="fx-pane grid gap-1.5 px-5 py-4"><p class="fx-m text-[12.5px] font-semibold">${l}</p><p class="text-[26px] font-semibold leading-[1.1] tracking-[-0.025em]">${v}</p><p class="fx-f text-[12.5px]">${m}</p></div>`;
+const field=(l,b)=>`<label class="grid gap-1.5"><span class="fx-m text-[12.5px] font-semibold">${l}</span>${b}</label>`;
+const cd=(left,exp)=>`<span data-cd="${exp}" class="rounded-full px-2.5 py-0.5 text-xs font-bold ${left<864e5?"":"fx-well"}" ${left<864e5?'style="background:var(--warnbg);color:var(--warn)"':""}>${countdown(left)}</span>`;
+
+function overview(L){
+const paid=L.filter(u=>u.plan!=="Free"&&u.active),mrr=paid.reduce((s,u)=>s+S.plans[u.plan].price,0),tot=L.reduce((s,u)=>s+used(u),0);
+const all=L.flatMap(u=>u.files.map(f=>({...f,user:u.name,left:f.up+TTL-S.now}))),day=all.filter(f=>f.left<864e5).length;
+return `<div class="grid gap-4"><div class="grid grid-cols-2 gap-4 max-sm:gap-2.5 lg:grid-cols-4">
+${stat("Total users",L.length,L.filter(u=>u.active).length+" active")}${stat("Paid users",paid.length,Math.round(paid.length/L.length*100)+"% of all users")}${stat("Monthly revenue",inr(mrr),"From active paid plans")}${stat("Storage in use",sizeOf(tot),day+" files delete within 24 h")}</div>
+<div class="grid gap-4 lg:grid-cols-5">
+${pane("Deleting soonest","Every photo is removed 7 days after upload.",`<ul class="m-0 grid list-none gap-1 p-0">${all.sort((a,b)=>a.left-b.left).slice(0,6).map(f=>`<li class="fx-row flex items-center gap-3 rounded-xl px-2 py-2"><span class="fx-av">${initials(f.user)}</span><span class="min-w-0 flex-1"><b class="block truncate font-semibold">${f.name}</b><small class="fx-f text-xs">${f.user} · ${sizeOf(f.mb)}</small></span>${cd(f.left,f.up+TTL)}</li>`).join("")}</ul>`,{cls:"lg:col-span-3"})}
+${pane("Plans","Share of users on each plan.",`<div class="grid gap-4">${PLANS.map(p=>{const c=L.filter(u=>u.plan===p).length;return `<div class="grid gap-1.5"><span class="flex justify-between text-[13px] font-semibold"><span>${p}</span><span class="fx-m">${c} users</span></span>${bar(c/L.length)}</div>`}).join("")}</div>`,{cls:"lg:col-span-2"})}</div>
+${pane("Top storage users","Highest usage against plan limit.",`<div class="grid gap-3 sm:grid-cols-2">${[...L].sort((a,b)=>ratio(b)-ratio(a)).slice(0,4).map(u=>`<div class="grid gap-2 rounded-2xl p-3.5" style="background:var(--glass2);box-shadow:inset 0 0 0 1px var(--line)"><span class="flex items-center gap-2.5"><span class="fx-av">${initials(u.name)}</span><b class="flex-1 truncate font-semibold">${u.name}</b><span class="fx-f text-xs">${u.plan}</span></span>${bar(ratio(u),ratio(u)>.85)}<span class="fx-f flex justify-between text-xs"><span>${sizeOf(used(u))} of ${sizeOf(cap(u))}</span><span>${Math.round(ratio(u)*100)}%</span></span></div>`).join("")}</div>`)}</div>`}
+
+function users(L){
+const shown=L.filter(u=>(S.planF==="All"||u.plan===S.planF)&&(u.name+" "+u.email).toLowerCase().includes(S.q.trim().toLowerCase()));
+const rows=shown.map(u=>{const s=soonest(u);return `<tr class="fx-row border-b border-[var(--line)] last:border-b-0">
+<td class="${TD}"><span class="flex items-center gap-2.5"><span class="fx-av">${initials(u.name)}</span><span class="leading-tight"><b class="block font-semibold">${u.name}</b><small class="fx-f text-xs">${u.email}</small></span></span></td>
+<td class="${TD}"><select class="fx-in h-9 w-[104px] text-[13px]" aria-label="Plan for ${u.name}" data-plan="${u.id}">${PLANS.map(p=>`<option ${p===u.plan?"selected":""}>${p}</option>`).join("")}</select></td>
+<td class="${TD}"><span class="grid gap-1.5">${bar(ratio(u),ratio(u)>.85)}<small class="fx-f text-xs">${sizeOf(used(u))} / ${sizeOf(cap(u))} · ${u.files.length} files</small></span></td>
+<td class="${TD} fx-m">${s===null?"No files":`<span data-cd="${S.now+s}">${countdown(s)}</span>`}</td>
+<td class="${TD}"><span class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold"><span class="h-2 w-2 rounded-full" style="background:${u.active?"var(--up)":"var(--down)"}"></span>${u.active?"Active":"Suspended"}</span></td>
+<td class="${TD} text-right"><button type="button" class="fx-btn fx-sm" data-a="susp" data-id="${u.id}">${u.active?ico("ban",13)+"Suspend":ico("check",13)+"Reactivate"}</button></td></tr>`}).join("");
+return pane("User management","Change plans, suspend accounts and see storage at a glance.",`
+<div class="mb-4 flex flex-wrap items-center gap-2.5"><label class="relative min-w-[200px] flex-1 sm:max-w-[320px]"><span class="sr-only">Search users</span>${ico("search",16,"fx-f pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2")}<input id="q" class="fx-in" style="border-radius:999px;padding-left:40px" placeholder="Name or email" value="${esc(S.q)}"></label>
+${["All",...PLANS].map(p=>`<button type="button" data-a="pf" data-id="${p}" aria-pressed="${S.planF===p}" class="h-9 rounded-full px-3.5 text-[12.5px] font-semibold ${S.planF===p?"":"fx-m"}" style="${S.planF===p?"background:var(--pill);color:var(--onpill)":"background:var(--glass2);box-shadow:inset 0 0 0 1px var(--line)"}">${p}</button>`).join("")}</div>
+<div class="overflow-x-auto"><table class="w-full border-collapse text-[13.5px]"><thead><tr><th class="${TH}">User</th><th class="${TH}">Plan</th><th class="${TH}" style="min-width:170px">Storage</th><th class="${TH}">Next deletion</th><th class="${TH}">Status</th><th class="${TH}"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>
+${shown.length?"":'<p class="fx-m py-10 text-center">No users match. Clear the search or pick another plan.</p>'}</div>`)}
+
+function storage(L){
+const su=L.find(u=>u.id===S.sel)||L[0];
+const list=[...L].sort((a,b)=>used(b)-used(a)).map(u=>`<li><button type="button" data-a="sel" data-id="${u.id}" aria-pressed="${su.id===u.id}" class="grid w-full gap-1.5 rounded-2xl p-3 text-left transition-colors ${su.id===u.id?"":"fx-row"}" style="${su.id===u.id?"background:var(--glass2);box-shadow:inset 0 0 0 1.5px var(--text)":""}"><span class="flex items-center gap-2.5"><span class="fx-av">${initials(u.name)}</span><b class="flex-1 truncate font-semibold">${u.name}</b><span class="fx-f text-xs">${Math.round(ratio(u)*100)}%</span></span>${bar(ratio(u),ratio(u)>.85)}<small class="fx-f text-xs">${sizeOf(used(u))} of ${sizeOf(cap(u))}</small></button></li>`).join("");
+const files=su.files.length?`<ul class="m-0 grid list-none gap-1 p-0">${[...su.files].sort((a,b)=>a.up-b.up).map(f=>{const left=f.up+TTL-S.now,e=f.up+TTL;return `<li class="fx-row grid gap-1.5 rounded-xl px-2 py-2.5"><span class="flex items-center gap-3"><span class="min-w-0 flex-1"><b class="block truncate font-semibold">${f.name}</b><small class="fx-f text-xs">${sizeOf(f.mb)} · uploaded ${Math.floor((S.now-f.up)/864e5)}d ${Math.floor((S.now-f.up)%864e5/36e5)}h ago</small></span><span class="inline-flex items-center gap-1">${ico("clock",12)}${cd(left,e)}</span><button type="button" aria-label="Delete ${f.name}" class="fx-m grid h-8 w-8 place-items-center rounded-full hover:bg-[var(--well)]" data-a="delf" data-id="${su.id}" data-f="${f.id}">${ico("trash",15)}</button></span>${bar(1-left/TTL,left<864e5,`data-bar="${e}"`)}</li>`}).join("")}</ul>`:'<p class="fx-m py-10 text-center">No files stored. New uploads appear here with a 7-day countdown.</p>';
+return `<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">${pane("Storage by user","Pick a user to see their files.",`<ul class="m-0 grid list-none gap-1 p-0">${list}</ul>`)}
+${pane(esc(su.name)+"'s files",`${su.files.length} files · ${sizeOf(used(su))} used · ${su.plan} plan`,files,{action:`<button type="button" class="fx-btn fx-sm" ${su.files.length?"":"disabled"} data-a="clear" data-id="${su.id}">${ico("trash",13)}Delete all</button>`})}</div>`}
+
+function billing(L){
+const ok=S.txns.filter(t=>!t.refunded).reduce((s,t)=>s+t.amount,0),rf=S.txns.filter(t=>t.refunded).length;
+return `<div class="grid gap-4"><div class="grid gap-4 md:grid-cols-3">${PLANS.map(p=>pane(p,L.filter(u=>u.plan===p).length+" users on this plan",`<div class="grid gap-3">
+${field("Price per month (₹)",`<input id="pp-${p}" class="fx-in" type="number" min="0" ${p==="Free"?"disabled":""} value="${S.plans[p].price}" data-pp="${p}" data-k="price">`)}
+${field("Storage limit (MB)",`<input id="cp-${p}" class="fx-in" type="number" min="50" value="${S.plans[p].cap}" data-pp="${p}" data-k="cap">`)}
+<p class="fx-f text-xs">Limit is ${sizeOf(S.plans[p].cap)}. Changes apply to everyone on ${p} straight away.</p></div>`)).join("")}</div>
+${pane("Payments",`${inr(ok)} collected, ${rf} refunded`,`<div class="overflow-x-auto"><table class="w-full border-collapse text-[13.5px]"><thead><tr><th class="${TH}">User</th><th class="${TH}">Plan</th><th class="${TH}">Date</th><th class="${TH} text-right">Amount</th><th class="${TH}">Status</th><th class="${TH}"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+${S.txns.map(t=>`<tr class="fx-row border-b border-[var(--line)] last:border-b-0"><td class="${TD} font-semibold">${t.user}</td><td class="${TD}">${t.plan}</td><td class="${TD} fx-m">${t.date}</td><td class="${TD} text-right font-semibold">${inr(t.amount)}</td><td class="${TD}"><span class="text-[12.5px] font-semibold" style="color:${t.refunded?"var(--down)":"var(--up)"}">${t.refunded?"Refunded":"Paid"}</span></td><td class="${TD} text-right"><button type="button" class="fx-btn fx-sm" ${t.refunded?"disabled":""} data-a="refund" data-id="${t.id}">Refund</button></td></tr>`).join("")}</tbody></table></div>`)}</div>`}
+
+function notify(L){
+const rec=S.aud==="all"?L.length:S.picked.size;
+return `<div class="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">${pane("Send a notification","Appears in the user's FluxGet app.",`<div class="grid gap-3.5">
+<div class="fx-well inline-grid w-fit auto-cols-fr grid-flow-col rounded-full p-[3px]" role="group" aria-label="Audience">${[["all","All users"],["some","Selected users"]].map(([id,l])=>`<button type="button" data-a="aud" data-id="${id}" aria-pressed="${S.aud===id}" class="h-8 rounded-full px-4 text-[12.5px] font-semibold ${S.aud===id?"":"fx-m"}" style="${S.aud===id?"background:var(--glass2);box-shadow:0 2px 8px rgba(0,0,0,.12)":""}">${l}</button>`).join("")}</div>
+${S.aud==="some"?`<fieldset class="grid max-h-[190px] gap-0.5 overflow-y-auto rounded-2xl p-1.5 border-0" style="box-shadow:inset 0 0 0 1px var(--line)"><legend class="sr-only">Recipients</legend>${L.map(u=>`<label class="fx-row flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-1.5"><input type="checkbox" class="h-4 w-4" style="accent-color:var(--pill)" data-tog="${u.id}" ${S.picked.has(u.id)?"checked":""}><span class="flex-1 font-semibold">${u.name}</span><span class="fx-f text-xs">${u.plan}</span></label>`).join("")}</fieldset>`:""}
+${field("Title",`<input id="nTitle" class="fx-in" maxlength="60" value="${esc(S.nTitle)}" data-bind="nTitle" placeholder="Your photos delete soon">`)}
+${field("Message",`<textarea id="nMsg" class="fx-in min-h-[100px]" maxlength="240" data-bind="nMsg" placeholder="Download anything you want to keep. Photos are removed 7 days after upload.">${esc(S.nMsg)}</textarea>`)}
+<div class="flex items-center justify-between gap-3"><span class="fx-f text-[12.5px]">${rec?`${rec} ${rec===1?"recipient":"recipients"}`:"Pick at least one user"}</span><button type="button" class="fx-btn fx-ink" data-a="sendnote" ${!S.nTitle.trim()||!S.nMsg.trim()||!rec?"disabled":""}>${ico("send",15)}Send notification</button></div></div>`)}
+${pane("Sent",S.notes.length?S.notes.length+" sent this session":"",S.notes.length?`<ul class="m-0 grid list-none gap-3 p-0">${S.notes.map(n=>`<li class="grid gap-0.5 border-b border-[var(--line)] pb-3 last:border-b-0"><b class="font-semibold">${esc(n.title)}</b><small class="fx-f text-xs">To ${esc(n.to)} · ${new Date(n.at).toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})}</small></li>`).join("")}</ul>`:'<p class="fx-m py-8 text-center">Nothing sent yet. Write a message to reach your users.</p>')}</div>`}
+
+function ranked(L){return L.map(u=>({u,score:(u.plan==="Ultra"?60:u.plan==="Pro"?40:0)+Math.round(ratio(u)*50),why:u.plan!=="Free"?u.plan+" subscriber":"Heavy free user"})).filter(r=>r.u.active&&(r.u.plan!=="Free"||ratio(r.u)>.7)).sort((a,b)=>b.score-a.score)}
+function gifts(L){
+const gu=L.find(u=>u.id===S.gUser);
+return `<div class="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">${pane("Who deserves a gift","Paying users and free users above 70% storage, best first.",`<ul class="m-0 grid list-none gap-1 p-0">${ranked(L).map((r,i)=>`<li class="fx-row flex items-center gap-3 rounded-xl px-2 py-2.5"><span class="fx-av">${initials(r.u.name)}</span><span class="min-w-0 flex-1 leading-tight"><b class="block truncate font-semibold">${r.u.name}</b><small class="fx-f text-xs">${r.why} · ${Math.round(ratio(r.u)*100)}% storage${i===0?" · top user":""}</small></span><button type="button" class="fx-btn fx-sm ${S.gUser===r.u.id?"fx-ink":""}" data-a="gu" data-id="${r.u.id}">${ico("gift",13)}${S.gUser===r.u.id?"Selected":"Gift"}</button></li>`).join("")}</ul>`)}
+<div class="grid content-start gap-4">${pane("Send a gift",gu?"For "+gu.name:"Choose a user from the list.",`<div class="grid gap-3.5">
+${field("Subscription",`<select class="fx-in" data-bind="gSvc">${GIFTS.map(g=>`<option ${g===S.gSvc?"selected":""}>${g}</option>`).join("")}</select>`)}
+${field("Duration",`<select class="fx-in" data-bind="gMonths" data-num>${[1,3,6,12].map(m=>`<option value="${m}" ${m===S.gMonths?"selected":""}>${m} ${m===1?"month":"months"}</option>`).join("")}</select>`)}
+<button type="button" class="fx-btn fx-ink" ${S.gUser?"":"disabled"} data-a="sendgift">${ico("gift",15)}Send gift</button></div>`)}
+${pane("Gift history","",S.gifts.length?`<ul class="m-0 grid list-none gap-2.5 p-0">${S.gifts.map(g=>`<li class="text-[13.5px]"><b class="font-semibold">${g.user}</b> <span class="fx-m">got ${g.months} ${g.months===1?"month":"months"} of ${g.gift}</span></li>`).join("")}</ul>`:'<p class="fx-m py-4 text-center">No gifts sent yet.</p>')}</div></div>`}
+
+function render(){
+const app=$("#app"),ae=document.activeElement,fid=ae&&ae.id,ss=ae&&ae.selectionStart,se=ae&&ae.selectionEnd;
+app.dataset.theme=S.dark?"dark":"light";
+{const L=live(),view={overview,users,storage,billing,notify,gifts}[S.tab](L);
+app.innerHTML=`<div class="mx-auto flex max-w-[84rem] flex-col gap-5 px-4 pb-16 pt-5 sm:px-6">
+<header class="flex flex-wrap items-center gap-3"><span class="flex items-center gap-2.5"><span class="grid h-10 w-10 place-items-center rounded-[13px]" style="background:var(--pill);color:var(--onpill)">${ico("shield",20)}</span><b class="text-[17px] font-bold tracking-[-0.02em]">FluxGet Admin</b></span>
+<nav aria-label="Sections" class="order-3 w-full overflow-x-auto rounded-full lg:order-none lg:ml-4 lg:w-auto" style="background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)"><div class="flex w-max gap-0.5 p-1">${TABS.map(([id,l,ic])=>`<button type="button" data-a="tab" data-id="${id}" ${S.tab===id?'aria-current="page"':""} class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[13.5px] font-semibold transition-colors ${S.tab===id?"":"fx-m hover:bg-[var(--well)]"}" style="${S.tab===id?"background:var(--pill);color:var(--onpill)":""}">${ico(ic,15)}${l}</button>`).join("")}</div></nav>
+<div class="ml-auto flex gap-2"><button type="button" class="fx-btn" aria-label="Toggle theme" data-a="theme">${ico(S.dark?"sun":"moon",16)}</button></div></header>
+<div class="${S.anim?"fx-rise":""}">${view}</div></div>`}
+S.anim=false;
+if(fid){const e=document.getElementById(fid);if(e){e.focus();try{e.setSelectionRange(ss,se)}catch(_){}}}
+}
+
+document.addEventListener("click",e=>{
+const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a,id=b.dataset.id,L=live();
+if(a==="tab"){S.tab=id;S.anim=true}
+else if(a==="theme")S.dark=!S.dark;
+else if(a==="pf")S.planF=id;
+else if(a==="susp"){const u=S.users.find(x=>x.id===id);u.active=!u.active;toast(u.active?u.name+" reactivated":u.name+" suspended")}
+else if(a==="sel")S.sel=id;
+else if(a==="delf"){const u=S.users.find(x=>x.id===id);u.files=u.files.filter(f=>f.id!==b.dataset.f);toast("File deleted")}
+else if(a==="clear"){S.users.find(x=>x.id===id).files=[];toast("All files deleted")}
+else if(a==="refund"){const t=S.txns.find(x=>x.id===id);t.refunded=true;toast(`Refunded ${inr(t.amount)} to ${t.user}`)}
+else if(a==="aud")S.aud=id;
+else if(a==="gu")S.gUser=id;
+else if(a==="sendnote"){const rec=S.aud==="all"?L.length:S.picked.size;if(!S.nTitle.trim()||!S.nMsg.trim()||!rec)return;
+const to=S.aud==="all"?`All users (${L.length})`:L.filter(u=>S.picked.has(u.id)).map(u=>u.name).join(", ");
+S.notes.unshift({title:S.nTitle.trim(),to,at:Date.now()});S.nTitle=S.nMsg="";S.picked=new Set();toast(`Sent to ${rec} ${rec===1?"user":"users"}`)}
+else if(a==="sendgift"){const u=L.find(x=>x.id===S.gUser);if(!u)return;
+S.gifts.unshift({user:u.name,gift:S.gSvc,months:S.gMonths});S.notes.unshift({title:`Gift: ${S.gMonths} month${S.gMonths>1?"s":""} of ${S.gSvc}`,to:u.name,at:Date.now()});S.gUser="";toast(`${S.gSvc} gifted to ${u.name}`)}
+render()});
+
+document.addEventListener("input",e=>{
+const t=e.target;
+if(t.id==="q"){S.q=t.value;render()}
+else if(t.dataset.bind&&!t.matches("select")){S[t.dataset.bind]=t.value;render()}
+else if(t.dataset.pp){const p=S.plans[t.dataset.pp],k=t.dataset.k;p[k]=Math.max(k==="cap"?50:0,Number(t.value)||(k==="cap"?50:0));render()}});
+document.addEventListener("change",e=>{
+const t=e.target;
+if(t.dataset.plan){const u=S.users.find(x=>x.id===t.dataset.plan);u.plan=t.value;toast(`${u.name} moved to ${t.value}`);render()}
+else if(t.dataset.tog){S.picked.has(t.dataset.tog)?S.picked.delete(t.dataset.tog):S.picked.add(t.dataset.tog);render()}
+else if(t.matches("select[data-bind]")){S[t.dataset.bind]=t.hasAttribute("data-num")?Number(t.value):t.value;render()}});
+/* tick: update countdowns in place; re-render only when a file expires */
+setInterval(()=>{
+S.now=Date.now();
+if(S.users.some(u=>u.files.some(f=>f.up+TTL<=S.now))){S.users.forEach(u=>u.files=u.files.filter(f=>f.up+TTL>S.now));render();return}
+document.querySelectorAll("[data-cd]").forEach(el=>el.textContent=countdown(+el.dataset.cd-S.now));
+document.querySelectorAll("[data-bar]").forEach(el=>el.style.width=Math.min(100,(1-(+el.dataset.bar-S.now)/TTL)*100)+"%");
+},1000);
+render();
+</script>
+</body>
+</html>

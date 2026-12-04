@@ -1,0 +1,404 @@
+import crypto from 'node:crypto';
+import type { AppContext } from '../../context.ts';
+import type { AlbumFolderStructure } from '../../ports/storage.ts';
+import { QrService } from '../qr/qr.service.ts';
+
+export interface AlbumSummaryRow {
+  id: string;
+  photographer_id: string;
+  name: string;
+  event_type: string;
+  event_date: string;
+  location: string | null;
+  description: string | null;
+  cover_file_id: string | null;
+  access_mode: string;
+  status: string;
+  storage_folder_id: string | null;
+  photos_folder_id: string | null;
+  videos_folder_id: string | null;
+  other_media_folder_id: string | null;
+  downloads_enabled: number | boolean;
+  expires_at: string | null;
+  retention_days: number;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+  image_count?: number;
+  video_count?: number;
+  other_count?: number;
+  photo_count?: number;
+  total_bytes?: number;
+  face_search_enabled?: number | boolean;
+}
+
+export interface AlbumDto {
+  id: string;
+  owner_id: string;
+  name: string;
+  title: string;
+  event_type: string;
+  event_date: string;
+  location: string;
+  description: string;
+  cover_file_id: string | null;
+  cover_thumbnail_url: string | null;
+  access_mode: string;
+  status: string;
+  drive_folder_id: string | null;
+  downloads_enabled: boolean;
+  expires_at: string | null;
+  retention_days: number;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+  image_count: number;
+  video_count: number;
+  other_count: number;
+  photo_count: number;
+  total_bytes: number;
+  face_search_enabled: boolean;
+  share_status: 'active' | 'expired' | 'revoked' | 'none';
+  qr_url: string | null;
+  qr_prefix: string | null;
+  qr_expires_at: string | null;
+}
+
+export interface CreateAlbumInput {
+  name: string;
+  event_type: string;
+  event_date: string;
+  location?: string;
+  description?: string;
+  access_mode?: 'public' | 'pin' | 'otp' | 'private';
+  downloads_enabled?: boolean;
+  expires_at?: string;
+  retention_days?: number;
+  existing_drive_folder_id?: string;
+}
+
+export interface UpdateAlbumInput {
+  name?: string;
+  event_type?: string;
+  event_date?: string;
+  location?: string | null;
+  description?: string | null;
+  cover_file_id?: string | null;
+  access_mode?: 'public' | 'pin' | 'otp' | 'private';
+  downloads_enabled?: boolean;
+  expires_at?: string | null;
+  retention_days?: number;
+  status?: 'draft' | 'active' | 'published' | 'archived' | 'expired';
+}
+
+export class AlbumService {
+  private ctx: AppContext;
+  private qr: QrService;
+
+  constructor(ctx: AppContext) {
+    this.ctx = ctx;
+    this.qr = new QrService(ctx.db, ctx.config);
+  }
+
+  private async hydrateAlbum(row: AlbumSummaryRow, galleryBaseUrl?: string): Promise<AlbumDto> {
+    const share = await this.qr.getOwnerShareInfo(row.id, galleryBaseUrl);
+    return {
+      id: row.id,
+      owner_id: row.photographer_id,
+      name: row.name,
+      title: row.name,
+      event_type: row.event_type,
+      event_date: row.event_date,
+      location: row.location ?? '',
+      description: row.description ?? '',
+      cover_file_id: row.cover_file_id ?? null,
+      cover_thumbnail_url: row.cover_file_id
+        ? `/api/albums/${row.id}/media/${row.cover_file_id}/thumbnail`
+        : null,
+      access_mode: row.access_mode,
+      status: row.status,
+      drive_folder_id: row.storage_folder_id ?? null,
+      downloads_enabled: row.downloads_enabled === undefined ? true : Boolean(row.downloads_enabled),
+      expires_at: row.expires_at ?? null,
+      retention_days: Number(row.retention_days ?? 365),
+      published_at: row.published_at ?? null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      image_count: Number(row.image_count ?? 0),
+      video_count: Number(row.video_count ?? 0),
+      other_count: Number(row.other_count ?? 0),
+      photo_count: Number(row.photo_count ?? row.image_count ?? 0) + Number(row.video_count ?? 0),
+      total_bytes: Number(row.total_bytes ?? 0),
+      face_search_enabled: Boolean(row.face_search_enabled),
+      share_status: share.share_status,
+      qr_url: share.qr_url,
+      qr_prefix: share.token_prefix || null,
+      qr_expires_at: share.expires_at,
+    };
+  }
+
+  private async ensureFoldersForAlbum(
+    photographerId: string,
+    albumId: string,
+    name: string,
+    existingDriveFolderId?: string,
+  ): Promise<Partial<AlbumFolderStructure>> {
+    if (existingDriveFolderId && this.ctx.gdrive) {
+      const folder = await this.ctx.gdrive.drive.verifyExistingFolder(photographerId, existingDriveFolderId);
+      return {
+        folderId: folder.id,
+        photosFolderId: folder.id,
+        videosFolderId: folder.id,
+        otherMediaFolderId: folder.id,
+      };
+    }
+
+    if (this.ctx.storage.providerName === 'local') {
+      if (this.ctx.storage.ensureAlbumFolders) {
+        return this.ctx.storage.ensureAlbumFolders(photographerId, albumId, name);
+      }
+      return { folderId: await this.ctx.storage.ensureEventFolder(photographerId, albumId, name) };
+    }
+
+    const conn = await this.ctx.db.get<{ status: string }>(
+      `SELECT status FROM google_drive_connections WHERE photographer_id = $1`,
+      [photographerId],
+    );
+    if (conn?.status === 'connected') {
+      if (this.ctx.storage.ensureAlbumFolders) {
+        return this.ctx.storage.ensureAlbumFolders(photographerId, albumId, name);
+      }
+      return { folderId: await this.ctx.storage.ensureEventFolder(photographerId, albumId, name) };
+    }
+    return {};
+  }
+
+  async createAlbum(
+    photographerId: string,
+    input: CreateAlbumInput,
+    galleryBaseUrl?: string,
+  ): Promise<AlbumDto> {
+    const albumId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const folders = await this.ensureFoldersForAlbum(
+      photographerId,
+      albumId,
+      input.name,
+      input.existing_drive_folder_id,
+    );
+
+    const downloadsVal =
+      this.ctx.db.dialect === 'postgres'
+        ? input.downloads_enabled ?? true
+        : (input.downloads_enabled ?? true)
+          ? 1
+          : 0;
+
+    await this.ctx.db.run(
+      `INSERT INTO events
+         (id, photographer_id, name, event_type, event_date, location, description,
+          access_mode, status, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
+          downloads_enabled, expires_at, retention_days, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+      [
+        albumId,
+        photographerId,
+        input.name,
+        input.event_type,
+        input.event_date,
+        input.location ?? null,
+        input.description ?? null,
+        input.access_mode ?? 'public',
+        folders.folderId ?? null,
+        folders.photosFolderId ?? null,
+        folders.videosFolderId ?? null,
+        folders.otherMediaFolderId ?? null,
+        downloadsVal,
+        input.expires_at ?? null,
+        input.retention_days ?? 365,
+        now,
+        now,
+      ],
+    );
+
+    const created = await this.getAlbumById(photographerId, albumId, galleryBaseUrl);
+    if (!created) throw new Error('Album creation failed unexpectedly');
+    return created;
+  }
+
+  async listAlbums(photographerId: string, galleryBaseUrl?: string): Promise<AlbumDto[]> {
+    const rows = await this.ctx.db.query<AlbumSummaryRow>(
+      `SELECT e.*,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'image' THEN 1 ELSE 0 END), 0) AS image_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'video' THEN 1 ELSE 0 END), 0) AS video_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'other' THEN 1 ELSE 0 END), 0) AS other_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL THEN pa.byte_size ELSE 0 END), 0) AS total_bytes,
+              COUNT(pa.id) AS photo_count,
+              COALESCE(MAX(CASE WHEN fs.enabled THEN 1 ELSE 0 END), 0) AS face_search_enabled
+       FROM events e
+       LEFT JOIN photo_assets pa ON pa.event_id = e.id AND pa.deleted_at IS NULL AND pa.status != 'deleted'
+       LEFT JOIN face_search_settings fs ON fs.event_id = e.id
+       WHERE e.photographer_id = $1 AND e.deleted_at IS NULL
+       GROUP BY e.id
+       ORDER BY e.created_at DESC`,
+      [photographerId],
+    );
+    return Promise.all(rows.map((r) => this.hydrateAlbum(r, galleryBaseUrl)));
+  }
+
+  async getAlbumById(
+    photographerId: string,
+    albumId: string,
+    galleryBaseUrl?: string,
+  ): Promise<AlbumDto | null> {
+    const row = await this.ctx.db.get<AlbumSummaryRow>(
+      `SELECT e.*,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'image' THEN 1 ELSE 0 END), 0) AS image_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'video' THEN 1 ELSE 0 END), 0) AS video_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND pa.media_type = 'other' THEN 1 ELSE 0 END), 0) AS other_count,
+              COALESCE(SUM(CASE WHEN pa.id IS NOT NULL THEN pa.byte_size ELSE 0 END), 0) AS total_bytes,
+              COUNT(pa.id) AS photo_count,
+              COALESCE(MAX(CASE WHEN fs.enabled THEN 1 ELSE 0 END), 0) AS face_search_enabled
+       FROM events e
+       LEFT JOIN photo_assets pa ON pa.event_id = e.id AND pa.deleted_at IS NULL AND pa.status != 'deleted'
+       LEFT JOIN face_search_settings fs ON fs.event_id = e.id
+       WHERE e.id = $1 AND e.photographer_id = $2 AND e.deleted_at IS NULL
+       GROUP BY e.id`,
+      [albumId, photographerId],
+    );
+    if (!row) return null;
+    return this.hydrateAlbum(row, galleryBaseUrl);
+  }
+
+  async updateAlbum(
+    photographerId: string,
+    albumId: string,
+    patch: UpdateAlbumInput,
+    galleryBaseUrl?: string,
+  ): Promise<{ album: AlbumDto } | { error: string; code: string; status: 400 | 404 | 409 }> {
+    const existing = await this.ctx.db.get<AlbumSummaryRow>(
+      `SELECT * FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [albumId, photographerId],
+    );
+    if (!existing) {
+      return { error: 'Album not found', code: 'NOT_FOUND', status: 404 };
+    }
+
+    if (patch.cover_file_id) {
+      const ownedMedia = await this.ctx.db.get<{ id: string }>(
+        `SELECT id FROM photo_assets WHERE id = $1 AND event_id = $2 AND photographer_id = $3 AND deleted_at IS NULL`,
+        [patch.cover_file_id, albumId, photographerId],
+      );
+      if (!ownedMedia) {
+        return { error: 'Cover media does not belong to this album', code: 'INVALID_COVER_FILE', status: 400 };
+      }
+    }
+
+    const nextName = patch.name ?? existing.name;
+    if (patch.name && patch.name !== existing.name && existing.storage_folder_id && this.ctx.gdrive) {
+      await this.ctx.gdrive.drive.renameFile(photographerId, existing.storage_folder_id, patch.name).catch(() => null);
+    }
+
+    const nextStatus = patch.status ?? existing.status;
+    const now = new Date().toISOString();
+    const publishedAt =
+      (nextStatus === 'published' || nextStatus === 'active') && !existing.published_at
+        ? now
+        : existing.published_at;
+    const nextDownloads =
+      patch.downloads_enabled !== undefined
+        ? this.ctx.db.dialect === 'postgres'
+          ? patch.downloads_enabled
+          : patch.downloads_enabled
+            ? 1
+            : 0
+        : existing.downloads_enabled;
+
+    await this.ctx.db.run(
+      `UPDATE events
+       SET name = $1, event_type = $2, event_date = $3, location = $4, description = $5,
+           cover_file_id = $6, access_mode = $7, downloads_enabled = $8, expires_at = $9,
+           retention_days = $10, status = $11, published_at = $12, updated_at = $13
+       WHERE id = $14 AND photographer_id = $15`,
+      [
+        nextName,
+        patch.event_type ?? existing.event_type,
+        patch.event_date ?? existing.event_date,
+        patch.location !== undefined ? patch.location : existing.location,
+        patch.description !== undefined ? patch.description : existing.description,
+        patch.cover_file_id !== undefined ? patch.cover_file_id : existing.cover_file_id,
+        patch.access_mode ?? existing.access_mode,
+        nextDownloads,
+        patch.expires_at !== undefined ? patch.expires_at : existing.expires_at,
+        patch.retention_days ?? existing.retention_days,
+        nextStatus,
+        publishedAt,
+        now,
+        albumId,
+        photographerId,
+      ],
+    );
+
+    const updated = await this.getAlbumById(photographerId, albumId, galleryBaseUrl);
+    if (!updated) return { error: 'Album not found', code: 'NOT_FOUND', status: 404 };
+    return { album: updated };
+  }
+
+  async ensureTargetSubfolder(
+    photographerId: string,
+    albumId: string,
+    mediaCategory: 'image' | 'video' | 'other',
+  ): Promise<string> {
+    const album = await this.ctx.db.get<{
+      id: string;
+      name: string;
+      storage_folder_id: string | null;
+      photos_folder_id: string | null;
+      videos_folder_id: string | null;
+      other_media_folder_id: string | null;
+    }>(
+      `SELECT id, name, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id
+       FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [albumId, photographerId],
+    );
+    if (!album) throw new Error('Album not found');
+
+    const pick = (row: typeof album) =>
+      mediaCategory === 'image'
+        ? row.photos_folder_id ?? row.storage_folder_id
+        : mediaCategory === 'video'
+          ? row.videos_folder_id ?? row.storage_folder_id
+          : row.other_media_folder_id ?? row.storage_folder_id;
+
+    const existingTarget = pick(album);
+    if (existingTarget) return existingTarget;
+
+    const created = await this.ensureFoldersForAlbum(photographerId, album.id, album.name);
+    await this.ctx.db.run(
+      `UPDATE events
+       SET storage_folder_id = COALESCE(storage_folder_id, $1),
+           photos_folder_id = COALESCE(photos_folder_id, $2),
+           videos_folder_id = COALESCE(videos_folder_id, $3),
+           other_media_folder_id = COALESCE(other_media_folder_id, $4),
+           updated_at = $5
+       WHERE id = $6`,
+      [
+        created.folderId ?? null,
+        created.photosFolderId ?? created.folderId ?? null,
+        created.videosFolderId ?? created.folderId ?? null,
+        created.otherMediaFolderId ?? created.folderId ?? null,
+        new Date().toISOString(),
+        album.id,
+      ],
+    );
+
+    const target =
+      mediaCategory === 'image'
+        ? created.photosFolderId ?? created.folderId
+        : mediaCategory === 'video'
+          ? created.videosFolderId ?? created.folderId
+          : created.otherMediaFolderId ?? created.folderId;
+    if (!target) throw new Error('DRIVE_NOT_CONNECTED');
+    return target;
+  }
+}

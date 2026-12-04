@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FLUXGET – Share photos with one scan</title>
+<style>
+:root{--bg:#040605;--bg2:#0a0f0c;--panel:#0e1411;--line:#1c2a22;--text:#e9f2ed;--muted:#8b9d93;--g:#22e07a;--g2:#14b863;--onG:#03130a;--glow:rgba(34,224,122,.18);color-scheme:dark}
+[data-theme="light"]{--bg:#f5faf7;--bg2:#eaf3ee;--panel:#ffffff;--line:#d5e3da;--text:#07130d;--muted:#52695c;--g:#0b9d52;--g2:#087a40;--onG:#ffffff;--glow:rgba(11,157,82,.16);color-scheme:light}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6;overflow-x:hidden;transition:background .3s,color .3s;padding-top:env(safe-area-inset-top,0px)}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(700px 420px at 85% -5%,var(--glow),transparent 60%),radial-gradient(600px 400px at 0% 40%,var(--glow),transparent 60%),linear-gradient(var(--line) 1px,transparent 1px) 0 0/100% 64px,linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/64px 100%;opacity:.55}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1140px;margin:0 auto;padding:0 22px}
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 78%,transparent);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:18px;height:66px}
+.logo{font-weight:800;letter-spacing:.14em;font-size:19px}.logo b{color:var(--g)}
+.links{display:flex;gap:4px;margin-left:auto}
+.links a{padding:8px 14px;border-radius:99px;font-size:14px;color:var(--muted);transition:.2s}
+.links a:hover{color:var(--text)}.links a.on{color:var(--g);background:var(--glow)}
+button,.btn{font-family:inherit;cursor:pointer;border-radius:12px;font-size:14px;font-weight:600;padding:11px 20px;border:1px solid var(--line);background:var(--panel);color:var(--text);transition:.2s;display:inline-block}
+button:hover,.btn:hover{border-color:var(--g);transform:translateY(-2px)}
+.pri{background:var(--g);color:var(--onG);border-color:var(--g)}.pri:hover{box-shadow:0 8px 30px var(--glow);background:var(--g)}
+#theme{width:42px;height:42px;padding:0;border-radius:50%;font-size:17px}
+@media(max-width:820px){nav .wrap{flex-wrap:wrap;height:auto;padding:10px 22px}.links{order:3;width:100%;overflow-x:auto;margin:0}.nbtn{display:none}#theme{margin-left:auto}}
+.page{display:none;min-height:80vh;animation:pg .5s ease}.page.on{display:block}
+@keyframes pg{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+section{padding:80px 0}
+.eyebrow{color:var(--g);font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+h1{font-size:clamp(38px,6vw,68px);line-height:1.05;margin:14px 0;letter-spacing:-.02em}
+h2{font-size:clamp(28px,4vw,44px);line-height:1.1;margin:10px 0 14px;letter-spacing:-.01em}
+h1 em,h2 em{font-style:normal;color:var(--g)}
+.lead{color:var(--muted);font-size:18px;max-width:560px}
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:30px;align-items:center;padding:60px 0 40px}
+@media(max-width:900px){.hero{grid-template-columns:1fr}}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.scene{perspective:1100px;height:520px;display:grid;place-items:center}
+.stage{position:relative;width:240px;height:410px;transform-style:preserve-3d;transform:rotateX(var(--rx,8deg)) rotateY(var(--ry,-20deg));transition:transform .12s linear}
+.phone{position:absolute;inset:0;border-radius:34px;background:linear-gradient(160deg,var(--panel),var(--bg2));border:2px solid var(--g);box-shadow:0 0 60px var(--glow),inset 0 0 30px var(--glow);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transform:translateZ(0)}
+.phone .qr{background:#fff;padding:12px;border-radius:16px;width:170px;height:170px;line-height:0;color:#000}
+.phone small{color:var(--muted);font-size:12px;letter-spacing:.14em}
+.tile{position:absolute;width:92px;height:92px;border-radius:18px;left:74px;top:150px;background:linear-gradient(135deg,var(--g),var(--g2));opacity:.9;box-shadow:0 10px 40px var(--glow);animation:fl 5s ease-in-out infinite;display:grid;place-items:center;color:var(--onG);font-weight:800}
+.tile:nth-child(even){background:linear-gradient(135deg,var(--panel),var(--line));color:var(--g);border:1px solid var(--g)}
+@keyframes fl{50%{transform:translate3d(calc(var(--x)*var(--sp,1)),calc(var(--y)*var(--sp,1) - 16px),var(--z))}0%,100%{transform:translate3d(calc(var(--x)*var(--sp,1)),calc(var(--y)*var(--sp,1)),var(--z))}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:10px 0 20px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px;text-align:center}
+.stat b{display:block;font-size:32px;color:var(--g)}.stat span{color:var(--muted);font-size:13px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+@media(max-width:900px){.grid3{grid-template-columns:1fr 1fr}}@media(max-width:600px){.grid3{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px;transform-style:preserve-3d;transition:transform .15s,border-color .2s,box-shadow .2s;will-change:transform}
+.card:hover{border-color:var(--g);box-shadow:0 20px 50px var(--glow)}
+.card .ico{width:46px;height:46px;border-radius:14px;background:var(--glow);color:var(--g);display:grid;place-items:center;font-weight:800;margin-bottom:16px;transform:translateZ(30px)}
+.card h3{margin:0 0 8px;font-size:19px;transform:translateZ(20px)}.card p{margin:0;color:var(--muted);font-size:15px}
+.reveal{opacity:0;transform:translateY(40px) rotateX(12deg);transition:opacity .7s,transform .7s}.reveal.in{opacity:1;transform:none}
+.band{border:1px solid var(--g);border-radius:28px;padding:54px 30px;text-align:center;background:linear-gradient(135deg,var(--glow),transparent);margin:40px 0}
+.steps{perspective:1200px;display:grid;gap:26px;margin-top:40px;position:relative}
+.step{display:grid;grid-template-columns:90px 1fr;gap:22px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:30px;will-change:transform,opacity}
+.step .n{font-size:64px;font-weight:800;color:var(--g);line-height:1;opacity:.9}
+.step h3{margin:0 0 6px;font-size:22px}.step p{margin:0;color:var(--muted)}
+@media(max-width:600px){.step{grid-template-columns:1fr}.step .n{font-size:44px}}
+.tabs{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:5px;margin:22px 0 6px}
+.tabs button{border:0;background:transparent;border-radius:99px;padding:10px 24px;color:var(--muted)}.tabs button.on{background:var(--g);color:var(--onG)}
+.tabs button:hover{transform:none}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:26px;perspective:1200px}
+@media(max-width:900px){.plans{grid-template-columns:1fr}}
+.plan{position:relative;display:flex;flex-direction:column}
+.plan.pop{border-color:var(--g);box-shadow:0 0 50px var(--glow)}
+.plan .tag{position:absolute;top:-13px;right:20px;background:var(--g);color:var(--onG);font-size:12px;font-weight:700;padding:3px 12px;border-radius:99px}
+.price{font-size:44px;font-weight:800;margin:10px 0 0}.price small{font-size:15px;color:var(--muted);font-weight:500}
+.save{color:var(--g);font-size:13px;min-height:20px}
+.plan ul{list-style:none;padding:0;margin:18px 0 22px;flex:1}
+.plan li{padding:7px 0;color:var(--muted);font-size:15px;border-top:1px solid var(--line)}
+.plan li::before{content:"✓";color:var(--g);margin-right:10px;font-weight:800}
+.faq{margin-top:50px;display:grid;gap:12px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 20px}
+summary{cursor:pointer;font-weight:600}details p{color:var(--muted);margin:10px 0 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}@media(max-width:800px){.two{grid-template-columns:1fr}}
+footer{border-top:1px solid var(--line);padding:34px 0;color:var(--muted);font-size:14px;margin-top:40px}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px}
+#bar{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--g2),var(--g));z-index:99;box-shadow:0 0 12px var(--g)}
+.orb{position:fixed;z-index:-1;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 70%);filter:blur(30px);pointer-events:none}
+#o1{top:10%;left:-120px}#o2{top:50%;right:-140px}
+.hero h1,.hero .lead,.hero .cta,.hero .eyebrow{animation:rise 1s cubic-bezier(.2,.8,.2,1) both}
+.hero h1{animation-delay:.1s}.hero .lead{animation-delay:.25s}.hero .cta{animation-delay:.4s}
+@keyframes rise{from{opacity:0;transform:translateY(40px) scale(.96);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+.grid3 .reveal:nth-child(3n+1){transform:translateX(-70px) rotateY(20deg)}
+.grid3 .reveal:nth-child(3n){transform:translateX(70px) rotateY(-20deg)}
+.grid3 .reveal:nth-child(3n+2){transform:translateY(80px) scale(.9)}
+.grid3 .reveal.in:nth-child(n),.plans .reveal.in{transform:none}
+.pin{height:340vh;margin-top:30px}
+.pin-in{position:sticky;top:70px;height:calc(100vh - 90px);display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:30px}
+@media(max-width:800px){.pin-in{grid-template-columns:1fr;align-content:center}}
+.pcopy h2{min-height:1.2em;transition:.3s}.pcopy .lead{min-height:80px}
+.dots{display:flex;gap:8px;margin-top:20px}.dots i{width:34px;height:5px;border-radius:9px;background:var(--line);transition:.3s}.dots i.on{background:var(--g);width:60px}
+.scene2{perspective:1000px;display:grid;place-items:center;height:380px}
+.cube{width:200px;height:200px;position:relative;transform-style:preserve-3d;transition:transform .1s linear}
+.f{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;letter-spacing:.12em;font-size:22px;border:2px solid var(--g);border-radius:22px;background:color-mix(in srgb,var(--panel) 88%,transparent);color:var(--g);box-shadow:inset 0 0 40px var(--glow),0 0 30px var(--glow)}
+.f1{transform:translateZ(100px)}.f2{transform:rotateY(90deg) translateZ(100px)}.f3{transform:rotateY(180deg) translateZ(100px)}.f4{transform:rotateY(-90deg) translateZ(100px)}.f5{transform:rotateX(90deg) translateZ(100px)}.f6{transform:rotateX(-90deg) translateZ(100px)}
+.mq{overflow:hidden;margin:70px -22px 30px;transform:rotate(-2deg)}
+.mqr{white-space:nowrap;font-size:clamp(48px,9vw,120px);font-weight:800;letter-spacing:-.02em;line-height:1.15;will-change:transform}
+.mqr.out{color:transparent;-webkit-text-stroke:1.5px var(--g)}
+.fillwrap{height:230vh}.fillin{position:sticky;top:0;height:100vh;display:grid;place-items:center}
+.fill{font-size:clamp(26px,4.4vw,52px);font-weight:700;line-height:1.25;max-width:980px;margin:0}
+.fill span{opacity:.16;transition:opacity .25s,color .25s}.fill span.on{opacity:1;color:var(--g)}
+.hs{height:420vh}.hs-in{position:sticky;top:0;height:100vh;overflow:hidden;display:flex;align-items:center;perspective:1400px;margin:0 -22px}
+.hs-track{display:flex;gap:34px;padding:0 10vw;will-change:transform}
+.hp{flex:0 0 min(78vw,520px);height:min(68vh,430px);border:1px solid var(--line);background:var(--panel);border-radius:28px;padding:36px;display:flex;flex-direction:column;justify-content:flex-end;position:relative;overflow:hidden;will-change:transform}
+.hp::before{content:attr(data-n);position:absolute;top:6px;right:26px;font-size:150px;font-weight:800;color:var(--g);opacity:.14;line-height:1}
+.hp h2{margin:8px 0}.hp p{color:var(--muted);margin:0;font-size:17px}
+[data-zoom]{will-change:transform,opacity}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="bar"></div><div class="orb" id="o1"></div><div class="orb" id="o2"></div>
+<nav><div class="wrap">
+  <a href="#home" class="logo">FLUX<b>GET</b></a>
+  <div class="links" id="links"><a href="#home" data-p="home">Home</a><a href="#features" data-p="features">Features</a><a href="#how" data-p="how">How it works</a><a href="#pricing" data-p="pricing">Pricing</a><a href="#about" data-p="about">About</a></div>
+  <button id="theme" title="Switch dark / white mode" aria-label="Toggle theme">☾</button>
+  <a href="fluxget-studio.html" class="btn pri nbtn">Open Studio</a>
+</div></nav>
+
+<!-- HOME -->
+<main class="page on" id="home"><div class="wrap">
+  <div class="hero">
+    <div data-par="0.18">
+      <span class="eyebrow">Photo &amp; video sharing, reimagined</span>
+      <h1>Share every memory with <em>one scan.</em></h1>
+      <p class="lead">Upload to Drive, generate a QR, and let your guests scan to get their photos and videos instantly. No apps. No chasing links. No waiting.</p>
+      <div class="cta"><a href="#pricing" class="btn pri">Start sharing</a><a href="#how" class="btn">See how it works</a></div>
+    </div>
+    <div class="scene" id="scene"><div class="stage" id="stage">
+      <div class="phone"><div class="qr" id="qr"></div><small>SCAN · GET · DONE</small></div>
+      <div class="tile" style="--x:-130px;--y:-150px;--z:70px">IMG</div>
+      <div class="tile" style="--x:120px;--y:-110px;--z:-60px;animation-delay:-1s">MP4</div>
+      <div class="tile" style="--x:-150px;--y:70px;--z:-40px;animation-delay:-2s">RAW</div>
+      <div class="tile" style="--x:130px;--y:110px;--z:90px;animation-delay:-3s">HD</div>
+      <div class="tile" style="--x:0px;--y:-230px;--z:-90px;animation-delay:-4s;width:70px;height:70px">4K</div>
+    </div></div>
+  </div>
+  <div class="pin" id="pin"><div class="pin-in">
+    <div class="pcopy"><span class="eyebrow">Scroll the story</span><h2 id="pt">Upload once.</h2><p class="lead" id="pp">Drop your photos and videos into Google Drive. Original quality, your storage.</p><div class="dots"><i class="on"></i><i></i><i></i></div></div>
+    <div class="scene2"><div class="cube" id="cube"><div class="f f1">UPLOAD</div><div class="f f2">QR</div><div class="f f3">SCAN</div><div class="f f4">GET</div><div class="f f5">FLUX</div><div class="f f6">GET</div></div></div>
+  </div></div>
+  <div class="mq"><div class="mqr" data-dir="1">SCAN • GET • SHARE • FLUXGET • SCAN • GET • SHARE • FLUXGET • SCAN • GET • SHARE • FLUXGET •</div><div class="mqr out" data-dir="-1">PHOTOS • VIDEOS • QR • DRIVE • PHOTOS • VIDEOS • QR • DRIVE • PHOTOS • VIDEOS • QR • DRIVE •</div></div>
+  <div class="fillwrap" id="fillwrap"><div class="fillin"><p class="fill" data-fill>Every wedding, every trip, every shoot ends the same way: someone asks for the photos. FLUXGET turns that moment into one scan, so memories reach everyone instantly, in full quality, without a single app install.</p></div></div>
+  <div class="hs" id="hs"><div class="hs-in"><div class="hs-track" id="hst">
+    <div class="hp" data-n="01"><span class="eyebrow">Step one</span><h2>Log in</h2><p>Create your FLUXGET account and open your dashboard in seconds.</p></div>
+    <div class="hp" data-n="02"><span class="eyebrow">Step two</span><h2>Upload to Drive</h2><p>Drop photos and videos in a Drive folder. Original quality, your storage.</p></div>
+    <div class="hp" data-n="03"><span class="eyebrow">Step three</span><h2>Generate QR</h2><p>Paste the link, name the album and get a printable QR instantly.</p></div>
+    <div class="hp" data-n="04"><span class="eyebrow">Step four</span><h2>Print or share</h2><p>Put it on banners, invitations, tables or send it in any chat.</p></div>
+    <div class="hp" data-n="05"><span class="eyebrow">Step five</span><h2>Scan &amp; get</h2><p>Guests scan with a phone camera and land straight on their media.</p></div>
+  </div></div></div>
+  <section style="padding-top:60px">
+    <span class="eyebrow">Why FLUXGET</span><h2>Built for events, <em>made for people.</em></h2>
+    <div class="grid3">
+      <div class="card reveal"><div class="ico">01</div><h3>QR-first delivery</h3><p>Every album gets its own QR code. Print it, show it on screen, or send it on chat.</p></div>
+      <div class="card reveal"><div class="ico">02</div><h3>Your Drive, your files</h3><p>Original quality stays in your Google Drive. We never re-compress or hold your media.</p></div>
+      <div class="card reveal"><div class="ico">03</div><h3>Admin control</h3><p>Manage users, suspend access and track every share from a clean admin panel.</p></div>
+    </div>
+  </section>
+  <div class="band" data-zoom><h2>Ready to <em>flux</em> your next event?</h2><p class="lead" style="margin:0 auto 22px">Weddings, college fests, trips, shoots. Pay only for the days you need.</p><a href="#pricing" class="btn pri">View pricing</a></div>
+</div></main>
+
+<!-- FEATURES -->
+<main class="page" id="features"><div class="wrap"><section>
+  <span class="eyebrow">Features</span><h1>Everything you need to <em>deliver fast.</em></h1>
+  <p class="lead">Simple for guests, powerful for photographers, organisers and small businesses.</p>
+  <div class="grid3" id="featGrid"></div>
+</section></div></main>
+
+<!-- HOW -->
+<main class="page" id="how"><div class="wrap"><section>
+  <span class="eyebrow">How it works</span><h1>Four steps. <em>Zero friction.</em></h1>
+  <p class="lead">Scroll to watch the flow come together.</p>
+  <div class="steps" id="steps">
+    <div class="step"><div class="n">01</div><div><h3>Log in to FLUXGET</h3><p>Create your account in seconds and open your dashboard.</p></div></div>
+    <div class="step"><div class="n">02</div><div><h3>Upload to Google Drive</h3><p>Drop photos and videos into a Drive folder and set it to “Anyone with the link”.</p></div></div>
+    <div class="step"><div class="n">03</div><div><h3>Generate your QR</h3><p>Paste the Drive link, name the album and FLUXGET instantly creates a printable QR.</p></div></div>
+    <div class="step"><div class="n">04</div><div><h3>Guests scan &amp; get</h3><p>Anyone scans with their phone camera and lands directly on their photos and videos.</p></div></div>
+  </div>
+  <div class="band" data-zoom style="margin-top:80px"><h2>That’s it. <em>Really.</em></h2><a href="#pricing" class="btn pri">Pick a plan</a></div>
+</section></div></main>
+
+<!-- PRICING -->
+<main class="page" id="pricing"><div class="wrap"><section style="text-align:center">
+  <span class="eyebrow">Pricing</span><h1>Simple, <em>honest</em> pricing</h1>
+  <p class="lead" style="margin:0 auto">Pay by the day for a single event, or subscribe monthly or yearly.</p>
+  <div class="tabs" id="tabs"><button data-k="day">Day-wise</button><button data-k="month" class="on">Monthly</button><button data-k="year">Yearly</button></div>
+  <div class="plans" id="plans" style="text-align:left"></div>
+  <div class="faq" style="text-align:left">
+    <details><summary>Do my guests need an account?</summary><p>No. They scan the QR with their phone camera and open the Drive link directly.</p></details>
+    <details><summary>Where are my files stored?</summary><p>In your own Google Drive. FLUXGET only creates and manages the QR and share links.</p></details>
+    <details><summary>Can I upgrade or switch plans?</summary><p>Yes. Move from a day pass to monthly or yearly any time.</p></details>
+  </div>
+</section></div></main>
+
+<!-- ABOUT -->
+<main class="page" id="about"><div class="wrap"><section>
+  <div class="two">
+    <div><span class="eyebrow">About</span><h1>We believe sharing should feel <em>instant.</em></h1>
+      <p class="lead">FLUXGET was built after one too many events where guests asked, “Can you send me my photos?” We turned that question into a single scan.</p>
+      <div class="cta"><a href="#pricing" class="btn pri">Get started</a><a href="#features" class="btn">Explore features</a></div></div>
+    <div class="grid3" style="grid-template-columns:1fr;margin:0">
+      <div class="card reveal"><h3>Our mission</h3><p>Make delivering memories as easy as showing a code.</p></div>
+      <div class="card reveal"><h3>Built for niche communities</h3><p>Photographers, organisers, colleges and small businesses who need speed without complexity.</p></div>
+      <div class="card reveal"><h3>Privacy first</h3><p>Your media stays in your Drive. You decide who can see it.</p></div>
+    </div>
+  </div>
+</section></div></main>
+
+<footer><div class="wrap"><div class="logo">FLUX<b>GET</b></div><div>© 2026 FLUXGET. Scan. Get. Done.</div></div></footer>
+
+<script>
+(function(){
+  var $=function(s){return document.querySelector(s)},$$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
+  var pages=['home','features','how','pricing','about'];
+  /* theme */
+  var root=document.documentElement,tb=$('#theme');
+  function setTheme(t){root.setAttribute('data-theme',t);tb.textContent=t==='dark'?'☾':'☀';try{localStorage.setItem('fg-theme',t)}catch(e){}}
+  var st='dark';try{st=localStorage.getItem('fg-theme')||'dark'}catch(e){}
+  setTheme(st);tb.onclick=function(){setTheme(root.getAttribute('data-theme')==='dark'?'light':'dark')};
+  /* router */
+  function route(){
+    var h=location.hash.slice(1);if(pages.indexOf(h)<0)h='home';
+    pages.forEach(function(p){$('#'+p).classList.toggle('on',p===h)});
+    $$('#links a').forEach(function(a){a.classList.toggle('on',a.dataset.p===h)});
+    window.scrollTo(0,0);observe();setTimeout(frame,30);
+  }
+  window.addEventListener('hashchange',route);
+  /* QR art */
+  (function(){
+    var n=25,s=7,seed=42,out='<svg viewBox="0 0 '+n+' '+n+'" width="100%" height="100%" shape-rendering="crispEdges"><g fill="currentColor">';
+    function r(){seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296}
+    function fin(x,y){return(x<s&&y<s)||(x>=n-s&&y<s)||(x<s&&y>=n-s)}
+    for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+      var on;
+      if(fin(x,y)){var lx=x%(n-s+ (x<s?s:0)),fx=x<s?x:x-(n-s),fy=y<s?y:y-(n-s);on=fx==0||fx==6||fy==0||fy==6||(fx>=2&&fx<=4&&fy>=2&&fy<=4)}
+      else on=r()>.52;
+      if(on)out+='<rect x="'+x+'" y="'+y+'" width="1" height="1"/>';
+    }
+    $('#qr').innerHTML=out+'</g></svg>';
+  })();
+  /* features */
+  var F=[['QR for every album','Instant, printable QR codes for each event or folder.'],['Scan to get','Guests open photos and videos straight from their phone camera.'],['Google Drive powered','Original quality files, stored in your own Drive.'],['Secure login','Account-based access so only you create and manage shares.'],['Admin panel','Manage users, suspend accounts and reset passwords easily.'],['Dark &amp; white mode','A clean interface that adapts to your eyes and your venue.'],['Print-ready','Print the QR on banners, cards, tables or invitations.'],['Share history','Keep every album and QR in one tidy dashboard.'],['Works everywhere','Any phone, any browser. No app install required.']];
+  $('#featGrid').innerHTML=F.map(function(f,i){return '<div class="card reveal"><div class="ico">'+(i<9?'0':'')+(i+1)+'</div><h3>'+f[0]+'</h3><p>'+f[1]+'</p></div>'}).join('');
+  /* pricing */
+  var P={
+    day:{unit:'/ day',plans:[['Spark','49',['1 album','Up to 200 files','QR valid 24 hours','Email support']],['Event','149',['3 albums','Up to 1,000 files','QR valid 48 hours','Custom album names'],1],['Party','299',['10 albums','Unlimited files','QR valid 72 hours','Priority support']]],save:''},
+    month:{unit:'/ month',plans:[['Starter','199',['5 albums / month','Up to 2,000 files','Standard QR','Email support']],['Pro','499',['25 albums / month','Unlimited files','Branded QR','Share history'],1],['Studio','999',['Unlimited albums','Unlimited files','Branded QR + print kit','Priority support']]],save:''},
+    year:{unit:'/ year',plans:[['Starter','1,999',['5 albums / month','Up to 2,000 files','Standard QR','Email support'],0,'2 months free'],['Pro','4,999',['25 albums / month','Unlimited files','Branded QR','Share history'],1,'2 months free'],['Studio','9,999',['Unlimited albums','Unlimited files','Branded QR + print kit','Priority support'],0,'2 months free']]}
+  };
+  function plans(k){
+    $('#plans').innerHTML=P[k].plans.map(function(p){
+      return '<div class="card plan reveal in'+(p[3]?' pop':'')+'">'+(p[3]?'<span class="tag">Most popular</span>':'')+'<h3>'+p[0]+'</h3><div class="price">'+p[1]+' <small>'+P[k].unit+'</small></div><div class="save">'+(p[4]||'')+'</div><ul>'+p[2].map(function(x){return '<li>'+x+'</li>'}).join('')+'</ul><a href="#pricing" class="btn'+(p[3]?' pri':'')+'" style="text-align:center">Choose '+p[0]+'</a></div>';
+    }).join('');tilt();
+  }
+  $$('#tabs button').forEach(function(b){b.onclick=function(){$$('#tabs button').forEach(function(x){x.classList.toggle('on',x===b)});plans(b.dataset.k)}});
+  plans('month');
+  /* reveal */
+  var io=null;
+  function observe(){
+    if(!('IntersectionObserver' in window)){$$('.reveal').forEach(function(e){e.classList.add('in')});return}
+    if(!io)io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.15});
+    $$('.page.on .reveal:not(.in)').forEach(function(e){io.observe(e)});
+  }
+  /* card 3D tilt */
+  function tilt(){$$('.card').forEach(function(c){
+    if(c._t)return;c._t=1;
+    c.addEventListener('mousemove',function(e){var r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.style.transform='perspective(800px) rotateY('+(x*12)+'deg) rotateX('+(-y*12)+'deg) translateZ(8px)'});
+    c.addEventListener('mouseleave',function(){c.style.transform=''});
+  })}
+  tilt();
+  /* scroll + mouse 3D */
+  $$('[data-fill]').forEach(function(p){p.innerHTML=p.textContent.split(' ').map(function(w){return '<span>'+w+'</span>'}).join(' ')});
+  var stage=$('#stage'),mx=0,my=0,ticking=false,fsp=$$('#fillwrap span'),pi=-1,T=[['Upload once.','Drop your photos and videos into Google Drive. Original quality, your storage.'],['Generate a QR.','Paste the link and FLUXGET creates a printable QR for the album in a click.'],['Scan and get.','Guests scan with any phone camera and land straight on their photos and videos.']];
+  window.addEventListener('mousemove',function(e){mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5;frame()});
+  window.addEventListener('scroll',frame,{passive:true});
+  function frame(){if(ticking)return;ticking=true;requestAnimationFrame(function(){
+    ticking=false;var y=window.scrollY;
+    stage.style.setProperty('--ry',(-20+y*.22+mx*26)+'deg');
+    stage.style.setProperty('--rx',(8-y*.04-my*18)+'deg');
+    stage.style.setProperty('--sp',1+Math.min(y/450,1.3));
+    $('#bar').style.width=(y/Math.max(1,document.documentElement.scrollHeight-innerHeight)*100)+'%';
+    $('#o1').style.transform='translateY('+(-y*.18)+'px)';$('#o2').style.transform='translateY('+(y*.12)+'px)';
+    var pin=$('#pin');
+    if(pin&&$('#home').classList.contains('on')){var pr=pin.getBoundingClientRect(),pp=Math.max(0,Math.min(1,-pr.top/Math.max(1,pr.height-innerHeight)));
+      $('#cube').style.transform='rotateX('+(-20+pp*50)+'deg) rotateY('+(pp*400)+'deg)';
+      var k=Math.min(2,Math.floor(pp*3));
+      if(k!==pi){pi=k;$('#pt').textContent=T[k][0];$('#pp').textContent=T[k][1];$$('.dots i').forEach(function(d,n){d.classList.toggle('on',n===k)})}}
+    var vh=innerHeight,home=$('#home').classList.contains('on'),cl=function(v){return Math.max(0,Math.min(1,v))};
+    $$('.page.on [data-par]').forEach(function(e){e.style.transform='translateY('+(y*e.dataset.par)+'px)'});
+    $$('.page.on [data-zoom]').forEach(function(e){var r=e.getBoundingClientRect(),v=cl((vh-r.top)/(vh*.75));e.style.transform='scale('+(.78+.22*v)+')';e.style.opacity=.25+.75*v;e.style.borderRadius=(84-56*v)+'px'});
+    $$('.page.on .mqr').forEach(function(e){e.style.transform='translateX('+(e.dataset.dir>0?-y*.3:y*.3-1500)+'px)'});
+    if(home){
+      var fw=$('#fillwrap'),fr=fw.getBoundingClientRect(),fp=cl(-fr.top/Math.max(1,fr.height-vh)),fn=Math.round(fp*1.15*fsp.length);
+      fsp.forEach(function(w,i){w.classList.toggle('on',i<fn)});
+      var hs=$('#hs'),hr=hs.getBoundingClientRect(),hp=cl(-hr.top/Math.max(1,hr.height-vh)),tr=$('#hst');
+      tr.style.transform='translateX('+(-hp*Math.max(0,tr.scrollWidth-innerWidth))+'px)';
+      $$('.hp').forEach(function(c){var b=c.getBoundingClientRect(),cc=(b.left+b.width/2-innerWidth/2)/innerWidth;c.style.transform='rotateY('+(cc*-32)+'deg) scale('+(1-Math.min(Math.abs(cc),1)*.14)+')'});
+    }
+    $$('.page.on .step').forEach(function(s){
+      var r=s.getBoundingClientRect(),p=(r.top+r.height/2-innerHeight/2)/innerHeight,a=Math.min(Math.abs(p),1);
+      s.style.transform='rotateX('+(p*28)+'deg) translateZ('+(-a*140)+'px) scale('+(1-a*.06)+')';
+      s.style.opacity=1-a*.55;
+    });
+  })}
+  route();frame();
+})();
+</script>
+</body>
+</html>

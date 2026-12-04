@@ -1,0 +1,85 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { DbClient } from './types.ts';
+
+function mapDollarParams(sql: string, params: unknown[]): { sql: string; values: SQLInputValue[] } {
+  const values: SQLInputValue[] = [];
+  const mapped = sql.replace(/\$(\d+)/g, (_, numStr) => {
+    const idx = Number(numStr) - 1;
+    const val = params[idx];
+    values.push((val === undefined ? null : val) as SQLInputValue);
+    return '?';
+  });
+  return { sql: mapped, values };
+}
+
+export class SqliteDb implements DbClient {
+  readonly dialect = 'sqlite' as const;
+  private db: DatabaseSync;
+
+  constructor(dbPath: string, migrationPath: string) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
+    this.db = new DatabaseSync(dbPath);
+    const schema = fs.readFileSync(migrationPath, 'utf8');
+    this.db.exec(schema);
+    this.ensureColumn('google_drive_connections', 'google_account_id', 'TEXT');
+    this.ensureColumn('google_drive_connections', 'albums_folder_id', 'TEXT');
+    this.ensureColumn('google_drive_connections', 'connected_at', 'TEXT');
+    this.ensureColumn('events', 'cover_file_id', 'TEXT');
+    this.ensureColumn('events', 'photos_folder_id', 'TEXT');
+    this.ensureColumn('events', 'videos_folder_id', 'TEXT');
+    this.ensureColumn('events', 'other_media_folder_id', 'TEXT');
+    this.ensureColumn('events', 'downloads_enabled', 'INTEGER NOT NULL DEFAULT 1');
+    this.ensureColumn('event_access_tokens', 'encrypted_token', 'TEXT');
+    this.ensureColumn('photo_assets', 'media_type', "TEXT NOT NULL DEFAULT 'image'");
+    this.ensureColumn('photo_assets', 'drive_folder_id', 'TEXT');
+    this.ensureColumn('photo_assets', 'video_duration_ms', 'INTEGER');
+    this.ensureColumn('photo_assets', 'drive_thumbnail_link', 'TEXT');
+    this.ensureColumn('photo_assets', 'drive_thumbnail_cached_at', 'TEXT');
+    this.ensureColumn('photo_assets', 'drive_modified_at', 'TEXT');
+    this.ensureColumn('upload_sessions', 'media_type', "TEXT NOT NULL DEFAULT 'image'");
+    this.ensureColumn('upload_sessions', 'drive_folder_id', 'TEXT');
+  }
+
+  private ensureColumn(table: string, col: string, def: string): void {
+    const rows = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!rows.some((r) => r.name === col)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+    const mapped = mapDollarParams(sql, params);
+    return this.db.prepare(mapped.sql).all(...mapped.values) as T[];
+  }
+
+  async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+    const mapped = mapDollarParams(sql, params);
+    return this.db.prepare(mapped.sql).get(...mapped.values) as T | undefined;
+  }
+
+  async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+    const mapped = mapDollarParams(sql, params);
+    const res = this.db.prepare(mapped.sql).run(...mapped.values);
+    return { changes: Number(res.changes ?? 0) };
+  }
+
+  async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await fn(this);
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  async close(): Promise<void> {
+    this.db.close();
+  }
+}

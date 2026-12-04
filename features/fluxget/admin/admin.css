@@ -1,0 +1,189 @@
+.fg-admin {
+  --bg: #efefed;
+  --glass: rgba(255, 255, 255, 0.64);
+  --glass2: rgba(255, 255, 255, 0.8);
+  --line: rgba(17, 17, 17, 0.09);
+  --line2: rgba(17, 17, 17, 0.17);
+  --well: rgba(17, 17, 17, 0.06);
+  --text: #121212;
+  --muted: #4f4f4c;
+  --faint: #636360;
+  --pill: #121212;
+  --onpill: #f6f6f4;
+  --up: #22735c;
+  --down: #b1412a;
+  --warn: #85580a;
+  --warnbg: #f5ead2;
+  --shadow: 0 22px 44px -30px rgba(0, 0, 0, 0.25);
+  color-scheme: light;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Urbanist', 'Avenir Next', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+.fg-admin[data-theme='dark'] {
+  --bg: #0b0b0b;
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass2: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.09);
+  --line2: rgba(255, 255, 255, 0.17);
+  --well: rgba(255, 255, 255, 0.07);
+  --text: #ededeb;
+  --muted: #a9a9a5;
+  --faint: #8e8e8a;
+  --pill: #ededeb;
+  --onpill: #111111;
+  --up: #6fd3b0;
+  --down: #f2937c;
+  --warn: #e8bd62;
+  --warnbg: rgba(232, 189, 98, 0.14);
+  --shadow: 0 24px 48px -30px #000000;
+  color-scheme: dark;
+}
+
+.fg-admin * {
+  box-sizing: border-box;
+}
+
+.fg-admin :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.fg-admin .fx-pane {
+  border-radius: 22px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+  min-width: 0;
+}
+
+.fg-admin .fx-well {
+  background: var(--well);
+}
+
+.fg-admin .fx-m {
+  color: var(--muted);
+}
+
+.fg-admin .fx-f {
+  color: var(--faint);
+}
+
+.fg-admin .fx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px;
+  border-radius: 999px;
+  background: var(--glass2);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background 0.2s;
+}
+
+.fg-admin .fx-btn:hover {
+  background: var(--well);
+}
+
+.fg-admin .fx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fg-admin .fx-btn.fx-ink {
+  background: var(--pill);
+  color: var(--onpill);
+  box-shadow: none;
+}
+
+.fg-admin .fx-btn.fx-ink:hover {
+  opacity: 0.88;
+  background: var(--pill);
+}
+
+.fg-admin .fx-sm {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.fg-admin .fx-in {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--glass2);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--text);
+  font: inherit;
+}
+
+.fg-admin .fx-in:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--text);
+}
+
+.fg-admin textarea.fx-in {
+  height: auto;
+  padding: 12px 14px;
+  resize: vertical;
+}
+
+.fg-admin .fx-av {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 11px;
+  width: 32px;
+  height: 32px;
+  background: var(--well);
+}
+
+.fg-admin .fx-row:hover {
+  background: var(--well);
+}
+
+@keyframes fx-shake {
+  20%,
+  60% {
+    transform: translateX(-7px);
+  }
+  40%,
+  80% {
+    transform: translateX(7px);
+  }
+}
+
+.fg-admin .fx-shake {
+  animation: fx-shake 0.4s;
+}
+
+@keyframes fx-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.fg-admin .fx-rise {
+  animation: fx-in 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-admin .fx-shake,
+  .fg-admin .fx-rise {
+    animation: none;
+  }
+}

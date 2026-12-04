@@ -101,9 +101,9 @@ describe('FLUXGET Sharp Engine & Durable Image Job Queue', () => {
       body: JSON.stringify({ limit: 5, concurrency: 2 }),
     });
     assert.equal(procRes.status, 200);
-    const procJson = (await procRes.json()) as { data: { processed: number; succeeded: number } };
+    const procJson = (await procRes.json()) as { data: { processed: number; skipped: number } };
     assert.equal(procJson.data.processed >= 1, true);
-    assert.equal(procJson.data.succeeded >= 1, true);
+    assert.equal(procJson.data.skipped >= 1, true);
 
     const row = await ctx.db.get<{ status: string }>(`SELECT status FROM processing_jobs WHERE id = $1`, [staleJobId]);
     assert.equal(row?.status, 'succeeded');
@@ -129,5 +129,105 @@ describe('FLUXGET Sharp Engine & Durable Image Job Queue', () => {
 
     // Silence unused import warning
     assert.ok(ImageJobService);
+  });
+
+  it('enforces CRON_SECRET fail-closed auth on GET /api/cron/process-images and handles 1,000-photo pagination', async () => {
+    const prevSecret = process.env.CRON_SECRET;
+    try {
+      delete process.env.CRON_SECRET;
+      const missingRes = await app.request('/api/cron/process-images');
+      assert.equal(missingRes.status, 503);
+
+      process.env.CRON_SECRET = 'cron-test-secret-123';
+      const unauthRes = await app.request('/api/cron/process-images');
+      assert.equal(unauthRes.status, 401);
+
+      const okRes = await app.request('/api/cron/process-images', {
+        headers: { authorization: 'Bearer cron-test-secret-123' },
+      });
+      assert.equal(okRes.status, 200);
+      const okJson = (await okRes.json()) as {
+        ok: boolean;
+        data: { processed: number; succeeded: number; failed: number; skipped: number; remaining: number };
+      };
+      assert.equal(okJson.ok, true);
+      assert.equal(typeof okJson.data.skipped, 'number');
+      assert.equal(typeof okJson.data.remaining, 'number');
+    } finally {
+      if (prevSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevSecret;
+    }
+
+    // High-res Sharp timing + 1,000-photo pagination check
+    const t0 = performance.now();
+    const hiResBuf = await sharp({
+      create: { width: 4000, height: 3000, channels: 3, background: { r: 80, g: 120, b: 160 } },
+    })
+      .jpeg({ quality: 92 })
+      .toBuffer();
+    const hiResOut = await processImageWithSharp(hiResBuf, '66666666-6666-4666-8666-666666666666', 'HiRes_4000x3000.jpg');
+    const sharpMs = Math.round(performance.now() - t0);
+    assert.equal(hiResOut.thumbnail.width, 400);
+    assert.equal(hiResOut.preview.width, 1200);
+    assert.equal(hiResOut.largePreview.width, 2000);
+
+    // Seed 1,000 photo records and test page=25&limit=40
+    const login = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: ctx.config.localAdminEmail, password: ctx.config.localAdminPassword }),
+    });
+    const adminJwt = ((await login.json()) as { data: { access_token: string } }).data.access_token;
+    const inv = await app.request('/api/v1/admin/photographers/invite', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${adminJwt}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'scale@studio.test', full_name: 'Scale Studio', password: 'Password123!', activate_immediately: true }),
+    });
+    const phId = ((await inv.json()) as { data: { photographer_id: string } }).data.photographer_id;
+    const phLogin = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'scale@studio.test', password: 'Password123!' }),
+    });
+    const phJwt = ((await phLogin.json()) as { data: { access_token: string } }).data.access_token;
+    const albRes = await app.request('/api/albums/create', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${phJwt}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Scale 1000 Album', event_type: 'wedding', event_date: '2026-12-20' }),
+    });
+    const albId = ((await albRes.json()) as { data: { album: { id: string } } }).data.album.id;
+
+    const now = new Date().toISOString();
+    await ctx.db.transaction(async (tx) => {
+      for (let i = 0; i < 1000; i++) {
+        await tx.run(
+          `INSERT INTO photo_assets
+             (id, event_id, photographer_id, storage_provider, storage_object_id, original_filename,
+              mime_type, media_type, byte_size, sha256_hash, status, created_at, updated_at)
+           VALUES ($1, $2, $3, 'local', $4, $5, 'image/jpeg', 'image', 10485760, $6, 'ready', $7, $7)`,
+          [
+            `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+            albId,
+            phId,
+            `obj-${i}`,
+            `IMG_${String(i).padStart(4, '0')}.jpg`,
+            `hash-${i}`,
+            now,
+          ],
+        );
+      }
+    });
+
+    const p0 = performance.now();
+    const page25 = await app.request(`/api/albums/${albId}/photos?page=25&limit=40`, {
+      headers: { authorization: `Bearer ${phJwt}` },
+    });
+    const pageMs = Math.round(performance.now() - p0);
+    assert.equal(page25.status, 200);
+    const pageJson = (await page25.json()) as { data: { total: number; items: unknown[]; has_more: boolean } };
+    assert.equal(pageJson.data.total, 1000);
+    assert.equal(pageJson.data.items.length, 40);
+    assert.equal(pageJson.data.has_more, false);
+    console.log(`[PERF] 4000x3000 Sharp 3-variant=${sharpMs}ms, 1000-photo page=25=${pageMs}ms, rss=${Math.round(process.memoryUsage().rss / (1024 * 1024))}MB`);
   });
 });

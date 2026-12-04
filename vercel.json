@@ -58,5 +58,11 @@
         "service": "app"
       }
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/process-images",
+      "schedule": "0 2 * * *"
+    }
   ]
 }

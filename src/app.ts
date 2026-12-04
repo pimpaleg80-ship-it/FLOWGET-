@@ -15,6 +15,7 @@ import { createAdminRoutes } from './routes/admin.ts';
 import { createAlbumRoutes } from './routes/albums.ts';
 import { createAuthRoutes } from './routes/auth.ts';
 import { createBillingRoutes } from './routes/billing.ts';
+import { createCronRoutes } from './routes/cron.ts';
 import { createGoogleRoutes } from './routes/google.ts';
 import { createGuestRoutes } from './routes/guest.ts';
 import { createInternalRoutes } from './routes/internal.ts';
@@ -98,6 +99,7 @@ export async function createApp(
   app.route('/api/albums', createAlbumRoutes(ctx));
   app.route('/api/media', createMediaRoutes(ctx));
   app.route('/api/internal', createInternalRoutes(ctx));
+  app.route('/api/cron', createCronRoutes(ctx));
   app.route('/api/qr', createQrRoutes(ctx));
   app.route('/api/public', createPublicAlbumRoutes(ctx));
 

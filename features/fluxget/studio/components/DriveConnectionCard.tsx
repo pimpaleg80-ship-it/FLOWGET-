@@ -80,8 +80,8 @@ export function DriveConnectionCard({
                 : needsReconnect
                   ? drive?.error ?? 'Your Google authorization expired or was revoked. Reconnect to resume uploads & streaming.'
                   : isNotConfigured
-                    ? 'Configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server to enable Google Drive OAuth.'
-                    : 'Connect your Google account so all uploaded photos and videos live in your Google Drive under FLUXGET/Albums.'}
+                    ? 'Cloud storage connection is currently unavailable.'
+                    : 'Connect your Google account so uploaded photos and videos are organized automatically under FLUXGET/Albums.'}
             </div>
           </div>
         </div>

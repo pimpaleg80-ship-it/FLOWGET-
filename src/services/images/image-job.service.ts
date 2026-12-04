@@ -120,11 +120,11 @@ export class ImageJobService {
     return { ...candidate, attempts: candidate.attempts + 1 };
   }
 
-  async processJob(job: ClaimedJobRow): Promise<{ ok: boolean; photoId?: string; error?: string }> {
+  async processJob(job: ClaimedJobRow): Promise<{ ok: boolean; skipped?: boolean; photoId?: string; error?: string }> {
     const photoId = job.photo_asset_id;
     if (!photoId) {
       await this.markSucceeded(job.id, { skipped: true });
-      return { ok: true };
+      return { ok: true, skipped: true };
     }
 
     try {
@@ -136,7 +136,7 @@ export class ImageJobService {
       );
       if (!asset || asset.media_type !== 'image') {
         await this.markSucceeded(job.id, { skipped: 'not_an_image' });
-        return { ok: true, photoId };
+        return { ok: true, skipped: true, photoId };
       }
       if (
         Number(asset.byte_size) > MAX_SHARP_BUFFER_BYTES ||
@@ -147,7 +147,7 @@ export class ImageJobService {
           asset.id,
         ]);
         await this.markSucceeded(job.id, { skipped: 'size_guard' });
-        return { ok: true, photoId };
+        return { ok: true, skipped: true, photoId };
       }
 
       const rawBuffer = await this.ctx.storage.getObjectBuffer(asset.photographer_id, asset.storage_object_id);
@@ -274,7 +274,10 @@ export class ImageJobService {
     );
   }
 
-  async processPendingBatch(limit = 4, concurrency = 2): Promise<{ processed: number; succeeded: number; failed: number }> {
+  async processPendingBatch(
+    limit = 4,
+    concurrency = 2,
+  ): Promise<{ processed: number; succeeded: number; failed: number; skipped: number; remaining: number }> {
     await this.recoverStaleJobs();
     const claimed: ClaimedJobRow[] = [];
     for (let i = 0; i < limit; i++) {
@@ -285,17 +288,29 @@ export class ImageJobService {
 
     let succeeded = 0;
     let failed = 0;
+    let skipped = 0;
     const queue = [...claimed];
     const workers = Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, async () => {
       while (queue.length > 0) {
         const job = queue.shift();
         if (!job) break;
         const res = await this.processJob(job);
-        if (res.ok) succeeded += 1;
+        if (res.skipped) skipped += 1;
+        else if (res.ok) succeeded += 1;
         else failed += 1;
       }
     });
     await Promise.all(workers);
-    return { processed: claimed.length, succeeded, failed };
+
+    const remRow = await this.ctx.db.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM processing_jobs WHERE job_type = 'generate_preview' AND status = 'queued'`,
+    );
+    return {
+      processed: claimed.length,
+      succeeded,
+      failed,
+      skipped,
+      remaining: Number(remRow?.cnt ?? 0),
+    };
   }
 }

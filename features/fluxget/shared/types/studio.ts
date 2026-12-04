@@ -27,6 +27,10 @@ export interface StudioEvent {
   downloads_enabled: boolean;
   upload_enabled?: boolean;
   expires_at?: string | null;
+  event_ends_at?: string | null;
+  event_expiry_at?: string | null;
+  drive_retention_action?: 'keep' | 'trash';
+  cleanup_status?: string;
   status: EventStatus;
   image_count: number;
   video_count: number;
@@ -89,6 +93,8 @@ export interface CreateEventInput {
   downloads_enabled?: boolean;
   upload_enabled?: boolean;
   expires_at?: string;
+  event_ends_at?: string | null;
+  drive_retention_action?: 'keep' | 'trash';
   existing_drive_folder_id?: string;
 }
 
@@ -103,6 +109,8 @@ export interface UpdateEventInput {
   downloads_enabled?: boolean;
   upload_enabled?: boolean;
   expires_at?: string | null;
+  event_ends_at?: string | null;
+  drive_retention_action?: 'keep' | 'trash';
   status?: EventStatus;
 }
 

@@ -16,6 +16,9 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
   const [accessMode, setAccessMode] = useState<AccessMode>(album.access_mode);
   const [downloadsEnabled, setDownloadsEnabled] = useState(album.downloads_enabled);
   const [uploadEnabled, setUploadEnabled] = useState(Boolean(album.upload_enabled));
+  const [eventEndsAt, setEventEndsAt] = useState(album.event_ends_at ? album.event_ends_at.slice(0, 16) : '');
+  const [retentionAction, setRetentionAction] = useState<'keep' | 'trash'>(album.drive_retention_action ?? 'keep');
+  const [confirmTrash, setConfirmTrash] = useState(album.drive_retention_action === 'trash');
   const [status, setStatus] = useState<EventStatus>(album.status);
   const [expiresDate, setExpiresDate] = useState(album.expires_at ? album.expires_at.slice(0, 10) : '');
   const [busy, setBusy] = useState(false);
@@ -28,6 +31,9 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
     setAccessMode(album.access_mode);
     setDownloadsEnabled(album.downloads_enabled);
     setUploadEnabled(Boolean(album.upload_enabled));
+    setEventEndsAt(album.event_ends_at ? new Date(album.event_ends_at).toISOString().slice(0, 16) : '');
+    setRetentionAction(album.drive_retention_action ?? 'keep');
+    setConfirmTrash(album.drive_retention_action === 'trash');
     setStatus(album.status);
     setExpiresDate(album.expires_at ? album.expires_at.slice(0, 10) : '');
     setOpen(true);
@@ -36,6 +42,7 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    if (retentionAction === 'trash' && !confirmTrash) return;
     setBusy(true);
     try {
       await onSave({
@@ -46,6 +53,8 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
         access_mode: accessMode,
         downloads_enabled: downloadsEnabled,
         upload_enabled: uploadEnabled,
+        event_ends_at: eventEndsAt ? new Date(eventEndsAt).toISOString() : null,
+        drive_retention_action: retentionAction,
         status,
         expires_at: expiresDate ? new Date(`${expiresDate}T23:59:59.000Z`).toISOString() : null,
       });
@@ -181,6 +190,60 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
         />
         Allow QR visitors to upload photos &amp; videos to this album
       </label>
+
+      <div className="grid gap-2 rounded-xl border bg-white p-3 text-[12.5px]" style={{ borderColor: 'var(--line)' }}>
+        <label className="grid gap-1 font-semibold">
+          Event end date &amp; time (5-day retention begins after this)
+          <input
+            type="datetime-local"
+            className="fg-studio-input !min-h-[36px] !py-1"
+            value={eventEndsAt}
+            onChange={(e) => setEventEndsAt(e.target.value)}
+          />
+        </label>
+        <div className="font-bold" style={{ color: 'var(--maroon)' }}>
+          What should happen to your photos after 5 days?
+        </div>
+        <label className="flex items-start gap-2">
+          <input
+            type="radio"
+            name={`edit-retention-${album.id}`}
+            disabled={Boolean(album.cleanup_status && album.cleanup_status !== 'none')}
+            checked={retentionAction === 'keep'}
+            onChange={() => {
+              setRetentionAction('keep');
+              setConfirmTrash(false);
+            }}
+          />
+          <span>
+            <strong>Keep photos in Google Drive</strong> (Default) — Your FLUXGET event and database records are removed after 5 days; originals and processed versions stay safely in Drive.
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="radio"
+            name={`edit-retention-${album.id}`}
+            disabled={Boolean(album.cleanup_status && album.cleanup_status !== 'none')}
+            checked={retentionAction === 'trash'}
+            onChange={() => setRetentionAction('trash')}
+          />
+          <span>
+            <strong>Also delete photos from Google Drive</strong> — Move this event&apos;s managed photos to Google Drive Trash after 5 days.
+          </span>
+        </label>
+        {retentionAction === 'trash' && (
+          <label className="flex items-start gap-2 rounded-lg bg-rose-50 p-2 text-rose-900">
+            <input
+              type="checkbox"
+              checked={confirmTrash}
+              onChange={(e) => setConfirmTrash(e.target.checked)}
+            />
+            <span>
+              After the 5-day retention period, FLUXGET will move this event&apos;s managed photos and image versions to your Google Drive Trash. You may restore them from Trash during Google&apos;s available recovery period.
+            </span>
+          </label>
+        )}
+      </div>
 
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={busy} className="fg-btn pri flex items-center gap-1.5 !px-4 !py-2 !text-[13px]">

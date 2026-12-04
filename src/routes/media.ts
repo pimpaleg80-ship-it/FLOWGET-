@@ -10,6 +10,8 @@ interface AssetWithEvent extends MediaAssetRow {
   event_status: string;
   event_access_mode: string;
   event_expires_at: string | null;
+  event_expiry_at?: string | null;
+  event_cleanup_status?: string | null;
   event_deleted_at: string | null;
   photographer_status: string;
 }
@@ -24,6 +26,8 @@ async function resolveAccessibleAsset(
             e.status AS event_status,
             e.access_mode AS event_access_mode,
             e.expires_at AS event_expires_at,
+            e.event_expiry_at AS event_expiry_at,
+            e.cleanup_status AS event_cleanup_status,
             e.deleted_at AS event_deleted_at,
             ph.status AS photographer_status
      FROM photo_assets pa
@@ -40,7 +44,10 @@ async function resolveAccessibleAsset(
     return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Media not found' } }, 404);
   }
 
-  const notExpired = !row.event_expires_at || Date.parse(row.event_expires_at) > Date.now();
+  const notExpired =
+    (!row.event_expires_at || Date.parse(row.event_expires_at) > Date.now()) &&
+    (!row.event_expiry_at || Date.parse(row.event_expiry_at) > Date.now()) &&
+    (!row.event_cleanup_status || row.event_cleanup_status === 'none');
   const isPublicLive =
     row.event_access_mode === 'public' &&
     (row.event_status === 'published' || row.event_status === 'active') &&

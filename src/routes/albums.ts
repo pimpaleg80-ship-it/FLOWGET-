@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
+import { EventCleanupService } from '../services/albums/event-cleanup.service.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
@@ -24,6 +25,8 @@ const createAlbumSchema = z.object({
   downloads_enabled: z.boolean().default(true),
   upload_enabled: z.boolean().default(false),
   expires_at: z.string().datetime().optional(),
+  event_ends_at: z.string().datetime().nullable().optional(),
+  drive_retention_action: z.enum(['keep', 'trash']).default('keep'),
   retention_days: z.number().int().min(1).max(3650).default(365),
   existing_drive_folder_id: z.string().min(4).max(200).optional(),
 });
@@ -40,6 +43,8 @@ const updateAlbumSchema = z.object({
   downloads_enabled: z.boolean().optional(),
   upload_enabled: z.boolean().optional(),
   expires_at: z.string().datetime().nullable().optional(),
+  event_ends_at: z.string().datetime().nullable().optional(),
+  drive_retention_action: z.enum(['keep', 'trash']).optional(),
   retention_days: z.number().int().min(1).max(3650).optional(),
   status: z.enum(['draft', 'active', 'published', 'archived', 'expired']).optional(),
 });
@@ -136,6 +141,13 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
   app.get('/', handleList);
   app.get('/list', handleList);
+
+  app.get('/cleanup-status', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const jobs = await new EventCleanupService(appCtx).listRecentCleanupJobs(actor.photographerId);
+    return c.json({ ok: true, data: { items: jobs } });
+  });
 
   app.get('/:albumId', async (c) => {
     const actor = await authenticateActivePhotographer(c, appCtx);

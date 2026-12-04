@@ -53,6 +53,8 @@ export function StudioPage() {
   const [entitlement, setEntitlement] = useState<StudioEntitlement | null>(null);
   const [members, setMembers] = useState<EventMemberDto[]>([]);
   const [memberEmail, setMemberEmail] = useState('');
+  const [cleanupJobs, setCleanupJobs] = useState<studioService.CleanupJobSummary[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const timerRef = useRef<number | null>(null);
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
@@ -80,14 +82,17 @@ export function StudioPage() {
   const loadWorkspace = useCallback(
     async (verifyRemoteDrive = false) => {
       if (!auth.session) return;
-      const [d, list, ent] = await Promise.all([
+      const [d, list, ent, cJobs] = await Promise.all([
         studioService.fetchDriveStatus(auth.session, verifyRemoteDrive),
         studioService.listStudioEvents(auth.session),
         billingService.fetchEntitlement(auth.session),
+        studioService.fetchCleanupJobs(auth.session),
       ]);
       setDrive(d);
       setEvents(list);
       setEntitlement(ent);
+      setCleanupJobs(cJobs);
+      setNowMs(Date.now());
       setSelectedId((prev) => (prev && list.some((e) => e.id === prev) ? prev : (list[0]?.id ?? null)));
     },
     [auth.session],
@@ -99,11 +104,13 @@ export function StudioPage() {
     Promise.all([
       studioService.fetchDriveStatus(auth.session, false),
       studioService.listStudioEvents(auth.session),
+      studioService.fetchCleanupJobs(auth.session),
     ])
-      .then(([d, list]) => {
+      .then(([d, list, cJobs]) => {
         if (!active) return;
         setDrive(d);
         setEvents(list);
+        setCleanupJobs(cJobs);
         setSelectedId((prev) => (prev && list.some((e) => e.id === prev) ? prev : (list[0]?.id ?? null)));
       })
       .catch((err) => {
@@ -436,6 +443,33 @@ export function StudioPage() {
                     {activeEvent.description && (
                       <p className="mt-1.5 mb-0 text-[13px]" style={{ color: 'var(--muted)' }}>
                         {activeEvent.description}
+                      </p>
+                    )}
+                    {activeEvent.event_expiry_at && (
+                      <p className="mt-1.5 mb-0 text-[12.5px] font-medium" style={{ color: 'var(--maroon)' }}>
+                        {(() => {
+                          const expMs = Date.parse(activeEvent.event_expiry_at);
+                          const remMs = Math.max(0, expMs - nowMs);
+                          const remDays = Math.floor(remMs / 86_400_000);
+                          const remHours = Math.floor((remMs % 86_400_000) / 3_600_000);
+                          const dateStr = new Date(expMs).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          });
+                          const driveText =
+                            activeEvent.drive_retention_action === 'trash'
+                              ? 'Managed photos will be moved to Google Drive Trash.'
+                              : 'Photos will remain in your Google Drive.';
+                          return `Your event data will be removed on ${dateStr} (${remDays}d ${remHours}h remaining). ${driveText}`;
+                        })()}
+                      </p>
+                    )}
+                    {cleanupJobs.some((j) => j.status === 'reconnect_required' || j.status === 'drive_cleanup_pending' || j.status === 'retry_scheduled') && (
+                      <p className="mt-1.5 mb-0 text-[12px] font-semibold text-amber-800">
+                        {cleanupJobs.some((j) => j.status === 'reconnect_required')
+                          ? 'Expired event cleanup: reconnect Google Drive to finish moving trashed event photos.'
+                          : 'Expired event Google Drive cleanup is pending.'}
                       </p>
                     )}
                   </div>

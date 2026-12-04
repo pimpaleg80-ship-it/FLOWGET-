@@ -389,3 +389,25 @@ export async function toggleEventFaceSearch(
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, 'Face search update failed'));
 }
+
+export interface CleanupJobSummary {
+  id: string;
+  event_id: string;
+  event_name: string;
+  drive_retention_action: 'keep' | 'trash';
+  trashed_count: number;
+  status: string;
+  last_error: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export async function fetchCleanupJobs(session: StudioSession): Promise<CleanupJobSummary[]> {
+  const res = await fetch('/api/albums/cleanup-status', {
+    headers: headers(session.token),
+    credentials: 'same-origin',
+  });
+  if (!res.ok) return [];
+  const json = (await res.json().catch(() => null)) as { data?: { items?: CleanupJobSummary[] } } | null;
+  return json?.data?.items ?? [];
+}

@@ -126,6 +126,13 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
       const { photographerId, returnTo } = await oauth.verifyAndConsumeState(state, cookieNonce);
       const res = await account.completeConnection(photographerId, code);
 
+      await appCtx.db.run(
+        `UPDATE event_cleanup_jobs
+         SET status = 'retry_scheduled', next_retry_at = $1, last_error = NULL, updated_at = $1
+         WHERE photographer_id = $2 AND status = 'reconnect_required'`,
+        [new Date().toISOString(), photographerId],
+      ).catch(() => null);
+
       await writeAuditLog(appCtx, {
         actorRole: 'photographer',
         action: 'google.oauth.connected',

@@ -3,6 +3,7 @@ import type { AppContext } from '../../context.ts';
 import type { AlbumFolderStructure } from '../../ports/storage.ts';
 import { EntitlementError, PlansService } from '../billing/plans.service.ts';
 import { QrService } from '../qr/qr.service.ts';
+import { computeEventExpiryAt } from './event-cleanup.service.ts';
 
 export interface AlbumSummaryRow {
   id: string;
@@ -22,6 +23,10 @@ export interface AlbumSummaryRow {
   downloads_enabled: number | boolean;
   upload_enabled?: number | boolean;
   expires_at: string | null;
+  event_ends_at?: string | null;
+  event_expiry_at?: string | null;
+  drive_retention_action?: string | null;
+  cleanup_status?: string | null;
   retention_days: number;
   published_at: string | null;
   created_at: string;
@@ -51,6 +56,10 @@ export interface AlbumDto {
   downloads_enabled: boolean;
   upload_enabled: boolean;
   expires_at: string | null;
+  event_ends_at: string | null;
+  event_expiry_at: string | null;
+  drive_retention_action: 'keep' | 'trash';
+  cleanup_status: string;
   retention_days: number;
   published_at: string | null;
   created_at: string;
@@ -77,6 +86,8 @@ export interface CreateAlbumInput {
   downloads_enabled?: boolean;
   upload_enabled?: boolean;
   expires_at?: string;
+  event_ends_at?: string | null;
+  drive_retention_action?: 'keep' | 'trash';
   retention_days?: number;
   existing_drive_folder_id?: string;
 }
@@ -92,6 +103,8 @@ export interface UpdateAlbumInput {
   downloads_enabled?: boolean;
   upload_enabled?: boolean;
   expires_at?: string | null;
+  event_ends_at?: string | null;
+  drive_retention_action?: 'keep' | 'trash';
   retention_days?: number;
   status?: 'draft' | 'active' | 'published' | 'archived' | 'expired';
 }
@@ -126,6 +139,10 @@ export class AlbumService {
       downloads_enabled: row.downloads_enabled === undefined ? true : Boolean(row.downloads_enabled),
       upload_enabled: Boolean(row.upload_enabled),
       expires_at: row.expires_at ?? null,
+      event_ends_at: row.event_ends_at ?? null,
+      event_expiry_at: row.event_expiry_at ?? null,
+      drive_retention_action: row.drive_retention_action === 'trash' ? 'trash' : 'keep',
+      cleanup_status: row.cleanup_status ?? 'none',
       retention_days: Number(row.retention_days ?? 365),
       published_at: row.published_at ?? null,
       created_at: row.created_at,
@@ -208,13 +225,18 @@ export class AlbumService {
           ? 1
           : 0;
 
+    const eventEndsAt = input.event_ends_at ?? null;
+    const eventExpiryAt = eventEndsAt ? computeEventExpiryAt(eventEndsAt) : null;
+    const retentionAction = input.drive_retention_action === 'trash' ? 'trash' : 'keep';
+
     await this.ctx.db.run(
       `INSERT INTO events
          (id, photographer_id, name, event_type, event_date, location, description,
           access_mode, status, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
           thumbnail_folder_id, preview_folder_id, large_preview_folder_id,
-          downloads_enabled, upload_enabled, expires_at, retention_days, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+          downloads_enabled, upload_enabled, expires_at, event_ends_at, event_expiry_at, drive_retention_action,
+          retention_days, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
       [
         albumId,
         photographerId,
@@ -234,6 +256,9 @@ export class AlbumService {
         downloadsVal,
         uploadEnabledVal,
         input.expires_at ?? null,
+        eventEndsAt,
+        eventExpiryAt,
+        retentionAction,
         input.retention_days ?? 365,
         now,
         now,
@@ -356,12 +381,23 @@ export class AlbumService {
             : 0
         : (existing.upload_enabled ?? (this.ctx.db.dialect === 'postgres' ? false : 0));
 
+    const nextEventEndsAt =
+      patch.event_ends_at !== undefined ? patch.event_ends_at : (existing.event_ends_at ?? null);
+    const nextEventExpiryAt = nextEventEndsAt ? computeEventExpiryAt(nextEventEndsAt) : null;
+    // Freeze retention choice once cleanup has started.
+    const cleanupLocked = Boolean(existing.cleanup_status && existing.cleanup_status !== 'none');
+    const nextRetentionAction =
+      !cleanupLocked && patch.drive_retention_action
+        ? patch.drive_retention_action
+        : (existing.drive_retention_action === 'trash' ? 'trash' : 'keep');
+
     await this.ctx.db.run(
       `UPDATE events
        SET name = $1, event_type = $2, event_date = $3, location = $4, description = $5,
            cover_file_id = $6, access_mode = $7, downloads_enabled = $8, upload_enabled = $9, expires_at = $10,
-           retention_days = $11, status = $12, published_at = $13, updated_at = $14
-       WHERE id = $15 AND photographer_id = $16`,
+           event_ends_at = $11, event_expiry_at = $12, drive_retention_action = $13,
+           retention_days = $14, status = $15, published_at = $16, updated_at = $17
+       WHERE id = $18 AND photographer_id = $19`,
       [
         nextName,
         patch.event_type ?? existing.event_type,
@@ -373,6 +409,9 @@ export class AlbumService {
         nextDownloads,
         nextUploadEnabled,
         patch.expires_at !== undefined ? patch.expires_at : existing.expires_at,
+        nextEventEndsAt,
+        nextEventExpiryAt,
+        nextRetentionAction,
         patch.retention_days ?? existing.retention_days,
         nextStatus,
         publishedAt,

@@ -23,6 +23,8 @@ export interface ShareTokenRow {
   downloads_enabled: number | boolean;
   upload_enabled?: number | boolean;
   event_expires_at: string | null;
+  event_expiry_at?: string | null;
+  cleanup_status?: string | null;
   deleted_at: string | null;
   photographer_status: string;
 }
@@ -40,7 +42,7 @@ export class AlbumAccessService {
               t.expires_at AS token_expires_at, t.revoked_at,
               e.name AS event_name, e.event_type, e.event_date, e.location, e.description, e.cover_file_id,
               e.access_mode, e.status AS event_status, e.downloads_enabled, e.upload_enabled,
-              e.expires_at AS event_expires_at, e.deleted_at,
+              e.expires_at AS event_expires_at, e.event_expiry_at, e.cleanup_status, e.deleted_at,
               ph.status AS photographer_status
        FROM event_access_tokens t
        JOIN events e ON e.id = t.event_id
@@ -64,7 +66,9 @@ export class AlbumAccessService {
     const now = Date.now();
     if (
       (row.token_expires_at && Date.parse(row.token_expires_at) <= now) ||
-      (row.event_expires_at && Date.parse(row.event_expires_at) <= now)
+      (row.event_expires_at && Date.parse(row.event_expires_at) <= now) ||
+      (row.event_expiry_at && Date.parse(row.event_expiry_at) <= now) ||
+      (row.cleanup_status && row.cleanup_status !== 'none')
     ) {
       return new Response(
         JSON.stringify({ ok: false, error: { code: 'TOKEN_EXPIRED', message: 'This album share link has expired' } }),

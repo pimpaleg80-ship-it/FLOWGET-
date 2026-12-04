@@ -56,6 +56,34 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('photo_assets', 'preview_size', 'INTEGER');
     this.ensureColumn('photo_assets', 'large_preview_size', 'INTEGER');
     this.ensureColumn('photo_assets', 'processing_error', 'TEXT');
+    this.ensureColumn('events', 'event_ends_at', 'TEXT');
+    this.ensureColumn('events', 'event_expiry_at', 'TEXT');
+    this.ensureColumn('events', 'drive_retention_action', "TEXT NOT NULL DEFAULT 'keep'");
+    this.ensureColumn('events', 'cleanup_status', "TEXT NOT NULL DEFAULT 'none'");
+    this.ensureColumn('events', 'cleanup_started_at', 'TEXT');
+    this.ensureColumn('events', 'cleanup_completed_at', 'TEXT');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS event_cleanup_jobs (
+        id TEXT PRIMARY KEY,
+        photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL,
+        event_name TEXT NOT NULL,
+        drive_retention_action TEXT NOT NULL,
+        drive_folder_id TEXT,
+        target_drive_ids_json TEXT NOT NULL DEFAULT '[]',
+        trashed_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'cleanup_pending',
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 6,
+        next_retry_at TEXT NOT NULL,
+        locked_at TEXT,
+        locked_by TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT
+      )
+    `);
   }
 
   private ensureColumn(table: string, col: string, def: string): void {
@@ -81,16 +109,23 @@ export class SqliteDb implements DbClient {
     return { changes: Number(res.changes ?? 0) };
   }
 
+  private txChain: Promise<unknown> = Promise.resolve();
+
   async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = await fn(this);
-      this.db.exec('COMMIT');
-      return result;
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    const runTx = async () => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await fn(this);
+        this.db.exec('COMMIT');
+        return result;
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    };
+    const next = this.txChain.then(runTx, runTx);
+    this.txChain = next.catch(() => undefined);
+    return next;
   }
 
   async close(): Promise<void> {

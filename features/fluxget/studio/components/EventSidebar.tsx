@@ -27,6 +27,9 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
   const [description, setDescription] = useState('');
   const [accessMode, setAccessMode] = useState<AccessMode>('public');
   const [downloadsEnabled, setDownloadsEnabled] = useState(true);
+  const [eventEndsAt, setEventEndsAt] = useState('');
+  const [retentionAction, setRetentionAction] = useState<'keep' | 'trash'>('keep');
+  const [confirmTrash, setConfirmTrash] = useState(false);
   const [driveFolderInput, setDriveFolderInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,6 +50,12 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
         /[?&]id=([a-zA-Z0-9_-]+)/.exec(driveFolderInput.trim());
       const resolvedFolderId = folderMatch ? folderMatch[1] : driveFolderInput.trim() || undefined;
 
+      if (retentionAction === 'trash' && !confirmTrash) {
+        setError('Please confirm Google Drive Trash deletion before creating the album.');
+        setBusy(false);
+        return;
+      }
+
       await onCreate({
         name: name.trim(),
         event_type: eventType,
@@ -55,11 +64,16 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
         description: description.trim() || undefined,
         access_mode: accessMode,
         downloads_enabled: downloadsEnabled,
+        event_ends_at: eventEndsAt ? new Date(eventEndsAt).toISOString() : undefined,
+        drive_retention_action: retentionAction,
         existing_drive_folder_id: resolvedFolderId,
       });
       setName('');
       setLocation('');
       setDescription('');
+      setEventEndsAt('');
+      setRetentionAction('keep');
+      setConfirmTrash(false);
       setDriveFolderInput('');
       setCreating(false);
     } catch (err) {
@@ -178,6 +192,57 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
             />
             Allow guest original downloads
           </label>
+          <label className="grid gap-1 text-[12px] font-semibold">
+            Event end date &amp; time (5-day retention starts after this)
+            <input
+              type="datetime-local"
+              className="fg-studio-input !min-h-[36px] !py-1 text-[12px]"
+              value={eventEndsAt}
+              onChange={(e) => setEventEndsAt(e.target.value)}
+            />
+          </label>
+          <div className="grid gap-1.5 rounded-xl border bg-white p-2.5 text-[11.5px]" style={{ borderColor: 'var(--line)' }}>
+            <div className="font-bold" style={{ color: 'var(--maroon)' }}>
+              What should happen to your photos after 5 days?
+            </div>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="create-retention"
+                checked={retentionAction === 'keep'}
+                onChange={() => {
+                  setRetentionAction('keep');
+                  setConfirmTrash(false);
+                }}
+              />
+              <span>
+                <strong>Keep photos in Google Drive</strong> (Default) — Event records are removed after 5 days; Drive files stay untouched.
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="create-retention"
+                checked={retentionAction === 'trash'}
+                onChange={() => setRetentionAction('trash')}
+              />
+              <span>
+                <strong>Also move photos to Google Drive Trash</strong> — Managed photos are moved to Trash after 5 days.
+              </span>
+            </label>
+            {retentionAction === 'trash' && (
+              <label className="flex items-start gap-2 rounded-lg bg-rose-50 p-2 text-rose-900">
+                <input
+                  type="checkbox"
+                  checked={confirmTrash}
+                  onChange={(e) => setConfirmTrash(e.target.checked)}
+                />
+                <span>
+                  I understand FLUXGET will move this event&apos;s managed photos to Google Drive Trash after the 5-day retention period.
+                </span>
+              </label>
+            )}
+          </div>
           {error && (
             <div className="text-[12px] font-semibold text-rose-700" role="alert">
               {error}

@@ -468,6 +468,23 @@ export class GoogleDriveService {
     }
   }
 
+  async trashFile(photographerId: string, driveFileId: string): Promise<'trashed' | 'missing'> {
+    const token = await this.tokens.getAccessToken(photographerId);
+    const res = await fetchWithDriveBackoff(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(driveFileId)}?fields=id,trashed`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true }),
+      },
+    );
+    if (res.status === 404) return 'missing';
+    if (!res.ok) {
+      throw classifyDriveHttpError(res.status, await res.text().catch(() => ''), 'trashFile');
+    }
+    return 'trashed';
+  }
+
   async deleteFile(photographerId: string, driveFileId: string): Promise<void> {
     const token = await this.tokens.getAccessToken(photographerId);
     const res = await fetchWithDriveBackoff(`${DRIVE_API_BASE}/files/${encodeURIComponent(driveFileId)}`, {

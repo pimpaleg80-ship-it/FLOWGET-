@@ -493,6 +493,52 @@ describe('FLUXGET Google Drive Storage, Gallery, Public QR & Security', () => {
     assert.equal(dlOk.status, 200);
     assert.deepEqual(Buffer.from(await dlOk.arrayBuffer()), mp4Buf);
 
+    // 7. Direct /api/albums/:id/photos, /api/media/:fileId, visibility & QR upload mapping
+    const photosAlias = await reqJson('GET', `/api/albums/${albumId}/photos`, undefined, aliceJwt);
+    assert.equal(photosAlias.status, 200);
+    assert.equal((photosAlias.json.data.items as unknown[]).length >= 2, true);
+
+    const mediaPub = await app.request(`/api/media/${photoFileId}`);
+    assert.equal(mediaPub.status, 200);
+    const thumbPub = await app.request(`/api/media/${photoFileId}/thumbnail`);
+    assert.equal(thumbPub.status, 200);
+    const etag = thumbPub.headers.get('etag');
+    assert.ok(etag);
+    const thumb304 = await app.request(`/api/media/${photoFileId}/thumbnail`, {
+      headers: { 'if-none-match': etag! },
+    });
+    assert.equal(thumb304.status, 304);
+
+    // Private visibility blocks /api/media/:fileId and public QR, while owner still accesses
+    await reqJson('PATCH', `/api/albums/${albumId}`, { access_mode: 'private' }, aliceJwt);
+    assert.equal((await app.request(`/api/media/${photoFileId}`)).status, 403);
+    assert.equal((await app.request(`/api/public/albums/${shareToken}`)).status, 403);
+    assert.equal((await app.request(`/api/media/${photoFileId}`, { headers: { authorization: `Bearer ${aliceJwt}` } })).status, 200);
+    await reqJson('PATCH', `/api/albums/${albumId}`, { access_mode: 'public' }, aliceJwt);
+
+    // QR upload disabled by default (403 UPLOADS_DISABLED)
+    const qrUploadBlocked = await reqJson(
+      'POST',
+      `/api/public/albums/${shareToken}/upload`,
+      { client_upload_id: 'qr-blocked', filename: 'qr.jpg', mime_type: 'image/jpeg', byte_size: 16 },
+    );
+    assert.equal(qrUploadBlocked.status, 403);
+
+    // Enable upload_enabled -> QR upload lands directly in Album 1's Drive folder & stays isolated from Album 2
+    await reqJson('PATCH', `/api/albums/${albumId}`, { upload_enabled: true }, aliceJwt);
+    const qrJpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('qr-guest-photo')]);
+    const qrForm = new FormData();
+    qrForm.append('file', new File([qrJpg], 'qr-guest.jpg', { type: 'image/jpeg' }));
+    const qrUpRes = await app.request(`/api/public/albums/${shareToken}/upload`, {
+      method: 'POST',
+      body: qrForm,
+    });
+    assert.equal(qrUpRes.status, 201);
+    const pubList1 = await reqJson('GET', `/api/public/albums/${shareToken}/media`);
+    const pubList2 = await reqJson('GET', `/api/public/albums/${shareToken2}/media`);
+    assert.equal((pubList1.json.data.items as Array<{ original_filename: string }>).some((i) => i.original_filename === 'qr-guest.jpg'), true);
+    assert.equal((pubList2.json.data.items as Array<{ original_filename: string }>).some((i) => i.original_filename === 'qr-guest.jpg'), false);
+
     // Revoke QR -> returns 410 immediately
     const revRes = await reqJson('POST', '/api/qr/revoke', { album_id: albumId }, aliceJwt);
     assert.equal(revRes.status, 200);

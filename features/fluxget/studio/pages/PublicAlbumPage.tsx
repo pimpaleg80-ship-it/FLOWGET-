@@ -14,6 +14,7 @@ import {
   Search,
   ShieldAlert,
   Square,
+  Upload,
   X,
 } from 'lucide-react';
 import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
@@ -56,6 +57,8 @@ export function PublicAlbumPage() {
   const [selfieFilterIds, setSelfieFilterIds] = useState<string[] | null>(null);
   const [selfieDisclaimer, setSelfieDisclaimer] = useState<string | null>(null);
   const [selfieBusy, setSelfieBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
 
   useEffect(() => {
     document.documentElement.style.backgroundColor = '#ffffff';
@@ -345,6 +348,49 @@ export function PublicAlbumPage() {
             FLUX<b>GET</b>
           </Link>
           <div className="flex flex-wrap items-center gap-2">
+            {album.upload_enabled && (
+              <label className="fg-btn flex cursor-pointer items-center gap-1.5 !px-3.5 !py-2 !text-[13px]">
+                <Upload size={14} aria-hidden="true" />
+                {uploadBusy ? `Uploading ${uploadPct}%…` : 'Upload photos'}
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  className="hidden"
+                  disabled={uploadBusy}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (files.length === 0) return;
+                    setUploadBusy(true);
+                    setUploadPct(0);
+                    setNotice(null);
+                    void (async () => {
+                      let uploaded = 0;
+                      try {
+                        for (const f of files) {
+                          const res = await publicAlbumService.uploadPublicMedia(shareToken, f, (done, tot) => {
+                            setUploadPct(tot > 0 ? Math.round((done / tot) * 100) : 0);
+                          });
+                          if (res === 'uploaded') uploaded += 1;
+                        }
+                        const refreshed = await publicAlbumService.listPublicMedia(shareToken, { ...query, page: 1 });
+                        setItems(refreshed.items);
+                        setTotal(refreshed.total);
+                        setHasMore(refreshed.has_more);
+                        await loadLookup();
+                        setNotice(uploaded > 0 ? `Uploaded ${uploaded} item(s) to this album.` : 'Already in album.');
+                      } catch (err) {
+                        setNotice(err instanceof Error ? err.message : 'Upload failed');
+                      } finally {
+                        setUploadBusy(false);
+                        setUploadPct(0);
+                      }
+                    })();
+                  }}
+                />
+              </label>
+            )}
             {album.face_search_enabled && (
               <button
                 type="button"
@@ -565,6 +611,12 @@ export function PublicAlbumPage() {
                             alt={item.original_filename}
                             className="w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             loading="lazy"
+                            onError={(e) => {
+                              if (e.currentTarget.dataset.retried !== '1' && item.content_url && !isVideo) {
+                                e.currentTarget.dataset.retried = '1';
+                                e.currentTarget.src = item.content_url;
+                              }
+                            }}
                           />
                         ) : (
                           <div className="grid aspect-[4/3] place-items-center" style={{ color: 'var(--muted)' }}>

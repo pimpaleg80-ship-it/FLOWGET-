@@ -182,7 +182,16 @@ export class MediaService {
     );
   }
 
-  async serveThumbnail(asset: MediaAssetRow, size: 'thumb' | 'medium' = 'thumb'): Promise<Response> {
+  async serveThumbnail(
+    asset: MediaAssetRow,
+    size: 'thumb' | 'medium' = 'thumb',
+    ifNoneMatch?: string,
+  ): Promise<Response> {
+    const etag = `"thumb-${asset.id}-${size}-${asset.updated_at}"`;
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return new Response(null, { status: 304, headers: { etag, 'cache-control': 'private, max-age=300' } });
+    }
+
     if (asset.storage_provider === 'gdrive' && this.ctx.gdrive) {
       const widthPx = size === 'medium' ? 1200 : 480;
       const cacheFresh =
@@ -195,7 +204,14 @@ export class MediaService {
           cacheFresh ? asset.drive_thumbnail_link : null,
           widthPx,
         )
-        .catch(() => null);
+        .catch((err) => {
+          // Propagate auth/rate-limit/permission errors instead of masking with a placeholder.
+          if (err && typeof err === 'object' && 'httpStatus' in err) {
+            const st = Number((err as { httpStatus?: number }).httpStatus);
+            if (st === 401 || st === 403 || st === 409 || st === 429) throw err;
+          }
+          return null;
+        });
 
       if (thumb) {
         if (thumb.refreshedLink && thumb.refreshedLink !== asset.drive_thumbnail_link) {
@@ -210,14 +226,17 @@ export class MediaService {
           status: 200,
           headers: {
             'content-type': thumb.contentType,
+            etag,
             'cache-control': 'private, max-age=300',
             'x-content-type-options': 'nosniff',
           },
         });
       }
-      if (asset.media_type !== 'image') {
-        return buildFallbackSvg(asset.original_filename, asset.media_type);
+      if (asset.media_type === 'image') {
+        // Fallback: stream the real image directly from Drive when thumbnailLink is not yet generated.
+        return this.serveContent(asset, undefined, ifNoneMatch);
       }
+      return buildFallbackSvg(asset.original_filename, asset.media_type);
     }
 
     if (asset.media_type !== 'image') {
@@ -274,7 +293,11 @@ export class MediaService {
     return buildFallbackSvg(asset.original_filename, asset.media_type);
   }
 
-  async serveContent(asset: MediaAssetRow, rangeHeader?: string): Promise<Response> {
+  async serveContent(asset: MediaAssetRow, rangeHeader?: string, ifNoneMatch?: string): Promise<Response> {
+    const etag = `"media-${asset.id}-${asset.updated_at}"`;
+    if (!rangeHeader && ifNoneMatch && ifNoneMatch === etag) {
+      return new Response(null, { status: 304, headers: { etag, 'cache-control': 'private, max-age=300' } });
+    }
     if (this.ctx.storage.streamObject) {
       const streamed = await this.ctx.storage.streamObject(
         asset.photographer_id,
@@ -285,6 +308,7 @@ export class MediaService {
         'content-type': asset.mime_type || streamed.contentType,
         'accept-ranges': streamed.acceptRanges,
         'content-disposition': safeContentDisposition('inline', asset.original_filename),
+        etag,
         'cache-control': 'private, max-age=300',
         'x-content-type-options': 'nosniff',
       };

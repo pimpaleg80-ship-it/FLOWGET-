@@ -15,6 +15,7 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
   const [eventDate, setEventDate] = useState(album.event_date);
   const [accessMode, setAccessMode] = useState<AccessMode>(album.access_mode);
   const [downloadsEnabled, setDownloadsEnabled] = useState(album.downloads_enabled);
+  const [uploadEnabled, setUploadEnabled] = useState(Boolean(album.upload_enabled));
   const [status, setStatus] = useState<EventStatus>(album.status);
   const [expiresDate, setExpiresDate] = useState(album.expires_at ? album.expires_at.slice(0, 10) : '');
   const [busy, setBusy] = useState(false);
@@ -26,6 +27,7 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
     setEventDate(album.event_date);
     setAccessMode(album.access_mode);
     setDownloadsEnabled(album.downloads_enabled);
+    setUploadEnabled(Boolean(album.upload_enabled));
     setStatus(album.status);
     setExpiresDate(album.expires_at ? album.expires_at.slice(0, 10) : '');
     setOpen(true);
@@ -43,6 +45,7 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
         event_date: eventDate,
         access_mode: accessMode,
         downloads_enabled: downloadsEnabled,
+        upload_enabled: uploadEnabled,
         status,
         expires_at: expiresDate ? new Date(`${expiresDate}T23:59:59.000Z`).toISOString() : null,
       });
@@ -168,6 +171,15 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
           onChange={(e) => setDownloadsEnabled(e.target.checked)}
         />
         Allow guests to download original photos &amp; videos
+      </label>
+
+      <label className="flex items-center gap-2 text-[13px] font-semibold">
+        <input
+          type="checkbox"
+          checked={uploadEnabled}
+          onChange={(e) => setUploadEnabled(e.target.checked)}
+        />
+        Allow QR visitors to upload photos &amp; videos to this album
       </label>
 
       <div className="flex flex-wrap gap-2">

@@ -8,6 +8,8 @@ import { ALLOWED_IMAGE_MIMES, detectImageMime } from '../security/magic-bytes.ts
 import { AlbumAccessService } from '../services/albums/album-access.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
+import { UploadService } from '../services/google/upload.service.ts';
+import { EntitlementError } from '../services/billing/plans.service.ts';
 import { GUEST_COOKIE_NAME, isHttpsRequest } from '../services/security/encryption.service.ts';
 import { hashSecret, sha256Hex, verifySecret } from '../services/security/token-hash.service.ts';
 
@@ -30,6 +32,25 @@ const zipSchema = z.object({
   photo_ids: z.array(z.string().uuid()).max(200).optional(),
 });
 
+const publicUploadInitSchema = z.object({
+  client_upload_id: z.string().min(1).max(160),
+  filename: z.string().min(1).max(255),
+  mime_type: z.string().min(1).max(120),
+  byte_size: z.number().int().positive(),
+  sha256_hash: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+});
+
+function parseContentRange(header: string | undefined): { start: number; end: number; total: number } | null {
+  if (!header) return null;
+  const m = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(header.trim());
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  const total = Number(m[3]);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(total)) return null;
+  return { start, end, total };
+}
+
 function setGuestCookie(c: Context, appCtx: AppContext, jwt: string) {
   setCookie(c, GUEST_COOKIE_NAME, jwt, {
     httpOnly: true,
@@ -41,6 +62,9 @@ function setGuestCookie(c: Context, appCtx: AppContext, jwt: string) {
 }
 
 function handleError(c: Context, err: unknown) {
+  if (err instanceof EntitlementError) {
+    return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 503);
+  }
   if (err instanceof GoogleDriveApiError) {
     return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 429 | 502 | 507);
   }
@@ -51,6 +75,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
   const app = new Hono();
   const access = new AlbumAccessService(appCtx);
   const media = new MediaService(appCtx);
+  const uploads = new UploadService(appCtx);
 
   app.post('/validate-share', async (c) => {
     const ip = getClientIp(c);
@@ -152,6 +177,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
             : null,
           access_mode: row.access_mode,
           downloads_enabled: Boolean(row.downloads_enabled ?? true),
+          upload_enabled: Boolean(row.upload_enabled),
           expires_at: row.token_expires_at ?? row.event_expires_at ?? null,
           image_count: Number(counts?.image_count ?? 0),
           video_count: Number(counts?.video_count ?? 0),
@@ -271,7 +297,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
     if (!asset) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Media not found' } }, 404);
     try {
       const size = c.req.query('size') === 'medium' ? 'medium' : 'thumb';
-      return await media.serveThumbnail(asset, size);
+      return await media.serveThumbnail(asset, size, c.req.header('if-none-match'));
     } catch (err) {
       return handleError(c, err);
     }
@@ -284,7 +310,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
     const asset = await media.getOwnedAsset(row.event_id, c.req.param('fileId'));
     if (!asset) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Media not found' } }, 404);
     try {
-      return await media.serveContent(asset, c.req.header('range'));
+      return await media.serveContent(asset, c.req.header('range'), c.req.header('if-none-match'));
     } catch (err) {
       return handleError(c, err);
     }
@@ -394,6 +420,136 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
         })),
       },
     });
+  });
+
+  app.post('/albums/:shareToken/upload', async (c) => {
+    const rawToken = c.req.param('shareToken');
+    const row = await access.verifyPublicAccess(c, rawToken, false);
+    if (row instanceof Response) return row;
+    if (!Boolean(row.upload_enabled)) {
+      return c.json({ ok: false, error: { code: 'UPLOADS_DISABLED', message: 'Uploads are disabled for this album' } }, 403);
+    }
+
+    const ip = getClientIp(c);
+    const rl = appCtx.rateLimiter.check(`pub_up:${ip}:${row.event_id}`, 30, 60_000);
+    if (!rl.allowed) return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
+
+    const contentType = c.req.header('content-type') ?? '';
+    if (contentType.includes('multipart/form-data')) {
+      const form = await c.req.formData().catch(() => null);
+      const file = form?.get('file');
+      if (!(file instanceof File) || file.size === 0) {
+        return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Missing file in form data' } }, 400);
+      }
+      const buf = Buffer.from(await file.arrayBuffer());
+      const sha = sha256Hex(buf);
+      try {
+        const init = await uploads.initSession({
+          albumId: row.event_id,
+          photographerId: row.photographer_id,
+          clientUploadId: `${file.name}-${buf.length}-${sha.slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`,
+          filename: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          byteSize: buf.length,
+          sha256Hash: sha,
+        });
+        if (!init.ok) return c.json({ ok: false, error: { code: init.code, message: init.message } }, init.status);
+        const chunk = await uploads.uploadChunk({
+          photographerId: row.photographer_id,
+          sessionId: init.data.id,
+          chunk: buf,
+          startByte: 0,
+          endByte: buf.length - 1,
+          totalBytes: buf.length,
+        });
+        if (!chunk.ok) return c.json({ ok: false, error: { code: chunk.code, message: chunk.message } }, chunk.status);
+        const comp = await uploads.completeSession(row.photographer_id, init.data.id);
+        if (!comp.ok) return c.json({ ok: false, error: { code: comp.code, message: comp.message } }, comp.status);
+        return c.json({ ok: true, data: comp.data }, 201);
+      } catch (err) {
+        return handleError(c, err);
+      }
+    }
+
+    const parsed = publicUploadInitSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    }
+    try {
+      const init = await uploads.initSession({
+        albumId: row.event_id,
+        photographerId: row.photographer_id,
+        clientUploadId: parsed.data.client_upload_id,
+        filename: parsed.data.filename,
+        mimeType: parsed.data.mime_type,
+        byteSize: parsed.data.byte_size,
+        sha256Hash: parsed.data.sha256_hash,
+      });
+      if (!init.ok) {
+        return c.json(
+          {
+            ok: false,
+            error: { code: init.code, message: init.message },
+            ...(init.existing_photo_id ? { existing_photo_id: init.existing_photo_id } : {}),
+          },
+          init.status,
+        );
+      }
+      return c.json({ ok: true, data: init.data }, init.status);
+    } catch (err) {
+      return handleError(c, err);
+    }
+  });
+
+  app.put('/albums/:shareToken/uploads/:sessionId/chunk', async (c) => {
+    const row = await access.verifyPublicAccess(c, c.req.param('shareToken'), false);
+    if (row instanceof Response) return row;
+    if (!Boolean(row.upload_enabled)) {
+      return c.json({ ok: false, error: { code: 'UPLOADS_DISABLED', message: 'Uploads are disabled for this album' } }, 403);
+    }
+    const body = Buffer.from(await c.req.arrayBuffer());
+    if (body.length === 0) {
+      return c.json({ ok: false, error: { code: 'EMPTY_CHUNK', message: 'Chunk payload cannot be empty' } }, 400);
+    }
+    const range = parseContentRange(c.req.header('content-range'));
+    try {
+      const res = await uploads.uploadChunk({
+        photographerId: row.photographer_id,
+        sessionId: c.req.param('sessionId'),
+        chunk: body,
+        startByte: range ? range.start : 0,
+        endByte: range ? range.end : body.length - 1,
+        totalBytes: range ? range.total : body.length,
+      });
+      if (!res.ok) {
+        return c.json(
+          {
+            ok: false,
+            error: { code: res.code, message: res.message },
+            ...(res.expected_offset !== undefined ? { expected_offset: res.expected_offset } : {}),
+          },
+          res.status,
+        );
+      }
+      return c.json({ ok: true, data: res.data }, 200);
+    } catch (err) {
+      return handleError(c, err);
+    }
+  });
+
+  app.post('/albums/:shareToken/uploads/:sessionId/complete', async (c) => {
+    const row = await access.verifyPublicAccess(c, c.req.param('shareToken'), false);
+    if (row instanceof Response) return row;
+    if (!Boolean(row.upload_enabled)) {
+      return c.json({ ok: false, error: { code: 'UPLOADS_DISABLED', message: 'Uploads are disabled for this album' } }, 403);
+    }
+    try {
+      const res = await uploads.completeSession(row.photographer_id, c.req.param('sessionId'));
+      if (!res.ok) return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
+      return c.json({ ok: true, data: res.data }, 200);
+    } catch (err) {
+      return handleError(c, err);
+    }
   });
 
   return app;

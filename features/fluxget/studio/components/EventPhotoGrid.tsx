@@ -255,6 +255,12 @@ export function EventPhotoGrid({
                         alt={item.original_filename}
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         loading="lazy"
+                        onError={(e) => {
+                          if (e.currentTarget.dataset.retried !== '1' && item.content_url && !isVideo) {
+                            e.currentTarget.dataset.retried = '1';
+                            e.currentTarget.src = item.content_url;
+                          }
+                        }}
                       />
                     ) : (
                       <div className="grid h-full w-full place-items-center" style={{ color: 'var(--muted)' }}>

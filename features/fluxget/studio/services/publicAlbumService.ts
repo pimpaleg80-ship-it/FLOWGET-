@@ -14,6 +14,7 @@ export interface PublicAlbumInfo {
   cover_thumbnail_url: string | null;
   access_mode: string;
   downloads_enabled: boolean;
+  upload_enabled?: boolean;
   expires_at: string | null;
   image_count: number;
   video_count: number;
@@ -204,4 +205,63 @@ export async function searchPublicSelfie(
     disclaimer: json.data.disclaimer,
     matchedIds: json.data.matches.map((m) => m.photo_id),
   };
+}
+
+export async function uploadPublicMedia(
+  shareToken: string,
+  file: File,
+  onProgress: (uploadedBytes: number, totalBytes: number) => void,
+): Promise<'uploaded' | 'duplicate'> {
+  const clientUploadId = `qr-${file.name}-${file.size}-${file.lastModified}`;
+  const encTok = encodeURIComponent(shareToken);
+  const initRes = await fetch(`/api/public/albums/${encTok}/upload`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({
+      client_upload_id: clientUploadId,
+      filename: file.name,
+      mime_type: file.type || 'application/octet-stream',
+      byte_size: file.size,
+    }),
+  });
+  if (initRes.status === 409) return 'duplicate';
+  if (!initRes.ok) {
+    const errJson = (await initRes.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(errJson?.error?.message ?? 'Upload initialization failed');
+  }
+  const initJson = (await initRes.json()) as { data?: { id: string; uploaded_bytes: number } };
+  if (!initJson.data?.id) throw new Error('Missing upload session ID');
+
+  const sessionId = initJson.data.id;
+  let offset = Number(initJson.data.uploaded_bytes || 0);
+  const chunkSize = 1024 * 1024;
+  while (offset < file.size) {
+    const end = Math.min(file.size, offset + chunkSize);
+    const buf = await file.slice(offset, end).arrayBuffer();
+    const chunkRes = await fetch(`/api/public/albums/${encTok}/uploads/${sessionId}/chunk`, {
+      method: 'PUT',
+      headers: { 'content-range': `bytes ${offset}-${end - 1}/${file.size}` },
+      credentials: 'same-origin',
+      body: buf,
+    });
+    if (!chunkRes.ok) {
+      const errJson = (await chunkRes.json().catch(() => null)) as { error?: { message?: string } } | null;
+      throw new Error(errJson?.error?.message ?? 'Chunk upload failed');
+    }
+    offset = end;
+    onProgress(offset, file.size);
+  }
+
+  const compRes = await fetch(`/api/public/albums/${encTok}/uploads/${sessionId}/complete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: '{}',
+  });
+  if (!compRes.ok) {
+    const errJson = (await compRes.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(errJson?.error?.message ?? 'Upload verification failed');
+  }
+  return 'uploaded';
 }

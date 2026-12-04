@@ -22,6 +22,7 @@ const createAlbumSchema = z.object({
   description: z.string().max(2000).optional(),
   access_mode: z.enum(['public', 'pin', 'otp', 'private']).default('public'),
   downloads_enabled: z.boolean().default(true),
+  upload_enabled: z.boolean().default(false),
   expires_at: z.string().datetime().optional(),
   retention_days: z.number().int().min(1).max(3650).default(365),
   existing_drive_folder_id: z.string().min(4).max(200).optional(),
@@ -37,6 +38,7 @@ const updateAlbumSchema = z.object({
   cover_file_id: z.string().uuid().nullable().optional(),
   access_mode: z.enum(['public', 'pin', 'otp', 'private']).optional(),
   downloads_enabled: z.boolean().optional(),
+  upload_enabled: z.boolean().optional(),
   expires_at: z.string().datetime().nullable().optional(),
   retention_days: z.number().int().min(1).max(3650).optional(),
   status: z.enum(['draft', 'active', 'published', 'archived', 'expired']).optional(),
@@ -162,19 +164,23 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
     }
 
-    const res = await albums.updateAlbum(
-      actor.photographerId,
-      albumId,
-      {
-        ...parsed.data,
-        name: parsed.data.name ?? parsed.data.title,
-      },
-      resolveGalleryBaseUrl(c, appCtx),
-    );
-    if ('error' in res) {
-      return c.json({ ok: false, error: { code: res.code, message: res.error } }, res.status);
+    try {
+      const res = await albums.updateAlbum(
+        actor.photographerId,
+        albumId,
+        {
+          ...parsed.data,
+          name: parsed.data.name ?? parsed.data.title,
+        },
+        resolveGalleryBaseUrl(c, appCtx),
+      );
+      if ('error' in res) {
+        return c.json({ ok: false, error: { code: res.code, message: res.error } }, res.status);
+      }
+      return c.json({ ok: true, data: { album: res.album, event: res.album } });
+    } catch (err) {
+      return handleDriveError(c, err);
     }
-    return c.json({ ok: true, data: { album: res.album, event: res.album } });
   };
 
   app.patch('/update', (c) => handleUpdate(c));
@@ -289,11 +295,11 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   // ---------------------------------------------------------------------------
   // Album Media Gallery, Thumbnails, Range Streaming, Original Download
   // ---------------------------------------------------------------------------
-  app.get('/:albumId/media', async (c) => {
+  const handleListMedia = async (c: Context) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
 
-    const albumId = c.req.param('albumId');
+    const albumId = c.req.param('albumId') ?? '';
     const album = await appCtx.db.get<{ id: string }>(
       `SELECT id FROM events e
        WHERE e.id = $1 AND e.deleted_at IS NULL
@@ -319,7 +325,10 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       false,
     );
     return c.json({ ok: true, data: result });
-  });
+  };
+
+  app.get('/:albumId/media', handleListMedia);
+  app.get('/:albumId/photos', handleListMedia);
 
   app.get('/:albumId/media/:fileId/thumbnail', async (c) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
@@ -386,7 +395,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   app.post('/:albumId/media/batch-download', async (c) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
-    const albumId = c.req.param('albumId');
+    const albumId = c.req.param('albumId') ?? '';
     const owned = await appCtx.db.get<{ id: string }>(
       `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
       [albumId, actor.photographerId],
@@ -409,7 +418,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
 
-    const albumId = c.req.param('albumId');
+    const albumId = c.req.param('albumId') ?? '';
     const contentType = c.req.header('content-type') ?? '';
 
     if (contentType.includes('multipart/form-data')) {
@@ -601,13 +610,20 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
     }
-    const album = await appCtx.db.get<{ id: string; access_mode: string }>(
-      `SELECT id, access_mode FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+    const album = await appCtx.db.get<{ id: string; access_mode: string; status: string }>(
+      `SELECT id, access_mode, status FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
       [albumId, actor.photographerId],
     );
     if (!album) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Album not found' } }, 404);
     if (album.access_mode === 'pin' && !parsed.data.pin) {
       return c.json({ ok: false, error: { code: 'PIN_REQUIRED', message: 'PIN is required for pin access mode' } }, 400);
+    }
+    if (album.status === 'draft' && album.access_mode !== 'private') {
+      const now = new Date().toISOString();
+      await appCtx.db.run(
+        `UPDATE events SET status = 'published', published_at = COALESCE(published_at, $1), updated_at = $1 WHERE id = $2`,
+        [now, albumId],
+      );
     }
     const issued = await qr.issueShareToken({
       albumId,
@@ -627,7 +643,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   app.delete('/:albumId/qr', async (c) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
-    const albumId = c.req.param('albumId');
+    const albumId = c.req.param('albumId') ?? '';
     const album = await appCtx.db.get<{ id: string }>(
       `SELECT id FROM events e
        WHERE e.id = $1 AND e.deleted_at IS NULL

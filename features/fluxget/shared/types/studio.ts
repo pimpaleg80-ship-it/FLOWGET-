@@ -25,6 +25,7 @@ export interface StudioEvent {
   drive_folder_id?: string | null;
   access_mode: AccessMode;
   downloads_enabled: boolean;
+  upload_enabled?: boolean;
   expires_at?: string | null;
   status: EventStatus;
   image_count: number;
@@ -85,6 +86,7 @@ export interface CreateEventInput {
   description?: string;
   access_mode: AccessMode;
   downloads_enabled?: boolean;
+  upload_enabled?: boolean;
   expires_at?: string;
   existing_drive_folder_id?: string;
 }
@@ -98,6 +100,7 @@ export interface UpdateEventInput {
   cover_file_id?: string | null;
   access_mode?: AccessMode;
   downloads_enabled?: boolean;
+  upload_enabled?: boolean;
   expires_at?: string | null;
   status?: EventStatus;
 }

@@ -20,6 +20,7 @@ export interface AlbumSummaryRow {
   videos_folder_id: string | null;
   other_media_folder_id: string | null;
   downloads_enabled: number | boolean;
+  upload_enabled?: number | boolean;
   expires_at: string | null;
   retention_days: number;
   published_at: string | null;
@@ -48,6 +49,7 @@ export interface AlbumDto {
   status: string;
   drive_folder_id: string | null;
   downloads_enabled: boolean;
+  upload_enabled: boolean;
   expires_at: string | null;
   retention_days: number;
   published_at: string | null;
@@ -73,6 +75,7 @@ export interface CreateAlbumInput {
   description?: string;
   access_mode?: 'public' | 'pin' | 'otp' | 'private';
   downloads_enabled?: boolean;
+  upload_enabled?: boolean;
   expires_at?: string;
   retention_days?: number;
   existing_drive_folder_id?: string;
@@ -87,6 +90,7 @@ export interface UpdateAlbumInput {
   cover_file_id?: string | null;
   access_mode?: 'public' | 'pin' | 'otp' | 'private';
   downloads_enabled?: boolean;
+  upload_enabled?: boolean;
   expires_at?: string | null;
   retention_days?: number;
   status?: 'draft' | 'active' | 'published' | 'archived' | 'expired';
@@ -120,6 +124,7 @@ export class AlbumService {
       status: row.status,
       drive_folder_id: row.storage_folder_id ?? null,
       downloads_enabled: row.downloads_enabled === undefined ? true : Boolean(row.downloads_enabled),
+      upload_enabled: Boolean(row.upload_enabled),
       expires_at: row.expires_at ?? null,
       retention_days: Number(row.retention_days ?? 365),
       published_at: row.published_at ?? null,
@@ -196,13 +201,19 @@ export class AlbumService {
         : (input.downloads_enabled ?? true)
           ? 1
           : 0;
+    const uploadEnabledVal =
+      this.ctx.db.dialect === 'postgres'
+        ? input.upload_enabled ?? false
+        : (input.upload_enabled ?? false)
+          ? 1
+          : 0;
 
     await this.ctx.db.run(
       `INSERT INTO events
          (id, photographer_id, name, event_type, event_date, location, description,
           access_mode, status, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
-          downloads_enabled, expires_at, retention_days, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+          downloads_enabled, upload_enabled, expires_at, retention_days, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         albumId,
         photographerId,
@@ -217,6 +228,7 @@ export class AlbumService {
         folders.videosFolderId ?? null,
         folders.otherMediaFolderId ?? null,
         downloadsVal,
+        uploadEnabledVal,
         input.expires_at ?? null,
         input.retention_days ?? 365,
         now,
@@ -309,6 +321,15 @@ export class AlbumService {
     }
 
     const nextStatus = patch.status ?? existing.status;
+    const nextAccessMode = patch.access_mode ?? existing.access_mode;
+    if (
+      (nextStatus === 'published' || nextStatus === 'active' || nextAccessMode !== 'private') &&
+      existing.storage_folder_id &&
+      this.ctx.gdrive
+    ) {
+      // Verify server-side Drive folder access before reporting visibility/publish success.
+      await this.ctx.gdrive.drive.verifyExistingFolder(photographerId, existing.storage_folder_id);
+    }
     const now = new Date().toISOString();
     const publishedAt =
       (nextStatus === 'published' || nextStatus === 'active') && !existing.published_at
@@ -322,13 +343,21 @@ export class AlbumService {
             ? 1
             : 0
         : existing.downloads_enabled;
+    const nextUploadEnabled =
+      patch.upload_enabled !== undefined
+        ? this.ctx.db.dialect === 'postgres'
+          ? patch.upload_enabled
+          : patch.upload_enabled
+            ? 1
+            : 0
+        : (existing.upload_enabled ?? (this.ctx.db.dialect === 'postgres' ? false : 0));
 
     await this.ctx.db.run(
       `UPDATE events
        SET name = $1, event_type = $2, event_date = $3, location = $4, description = $5,
-           cover_file_id = $6, access_mode = $7, downloads_enabled = $8, expires_at = $9,
-           retention_days = $10, status = $11, published_at = $12, updated_at = $13
-       WHERE id = $14 AND photographer_id = $15`,
+           cover_file_id = $6, access_mode = $7, downloads_enabled = $8, upload_enabled = $9, expires_at = $10,
+           retention_days = $11, status = $12, published_at = $13, updated_at = $14
+       WHERE id = $15 AND photographer_id = $16`,
       [
         nextName,
         patch.event_type ?? existing.event_type,
@@ -336,8 +365,9 @@ export class AlbumService {
         patch.location !== undefined ? patch.location : existing.location,
         patch.description !== undefined ? patch.description : existing.description,
         patch.cover_file_id !== undefined ? patch.cover_file_id : existing.cover_file_id,
-        patch.access_mode ?? existing.access_mode,
+        nextAccessMode,
         nextDownloads,
+        nextUploadEnabled,
         patch.expires_at !== undefined ? patch.expires_at : existing.expires_at,
         patch.retention_days ?? existing.retention_days,
         nextStatus,

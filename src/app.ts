@@ -17,6 +17,7 @@ import { createAuthRoutes } from './routes/auth.ts';
 import { createBillingRoutes } from './routes/billing.ts';
 import { createGoogleRoutes } from './routes/google.ts';
 import { createGuestRoutes } from './routes/guest.ts';
+import { createMediaRoutes } from './routes/media.ts';
 import { createPaymentRoutes } from './routes/payments.ts';
 import { createPhotographerRoutes } from './routes/photographer.ts';
 import { createPublicAlbumRoutes } from './routes/public-albums.ts';
@@ -94,6 +95,7 @@ export async function createApp(
 
   app.route('/api/google', createGoogleRoutes(ctx));
   app.route('/api/albums', createAlbumRoutes(ctx));
+  app.route('/api/media', createMediaRoutes(ctx));
   app.route('/api/qr', createQrRoutes(ctx));
   app.route('/api/public', createPublicAlbumRoutes(ctx));
 

@@ -21,6 +21,7 @@ export interface ShareTokenRow {
   access_mode: string;
   event_status: string;
   downloads_enabled: number | boolean;
+  upload_enabled?: number | boolean;
   event_expires_at: string | null;
   deleted_at: string | null;
   photographer_status: string;
@@ -38,7 +39,7 @@ export class AlbumAccessService {
       `SELECT t.id AS token_id, t.event_id, e.photographer_id, t.pin_hash, t.require_otp, t.token_version,
               t.expires_at AS token_expires_at, t.revoked_at,
               e.name AS event_name, e.event_type, e.event_date, e.location, e.description, e.cover_file_id,
-              e.access_mode, e.status AS event_status, e.downloads_enabled,
+              e.access_mode, e.status AS event_status, e.downloads_enabled, e.upload_enabled,
               e.expires_at AS event_expires_at, e.deleted_at,
               ph.status AS photographer_status
        FROM event_access_tokens t

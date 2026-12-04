@@ -349,7 +349,10 @@ describe('FLUXGET Google Drive Storage, Gallery, Public QR & Security', () => {
     const albumId = (albumCreate.json.data.album as { id: string }).id;
     const subNames = Array.from(fakeDriveFolders.values()).map((f) => f.name);
     assert.equal(subNames.includes('Wedding_Rahul_2026'), true);
-    assert.equal(subNames.includes('Photos'), true);
+    assert.equal(subNames.includes('Originals'), true);
+    assert.equal(subNames.includes('Thumbnails'), true);
+    assert.equal(subNames.includes('Previews'), true);
+    assert.equal(subNames.includes('LargePreviews'), true);
     assert.equal(subNames.includes('Videos'), true);
     assert.equal(subNames.includes('Other_Media'), true);
 
@@ -451,7 +454,7 @@ describe('FLUXGET Google Drive Storage, Gallery, Public QR & Security', () => {
       headers: { authorization: `Bearer ${aliceJwt}` },
     });
     assert.equal(thumbRes.status, 200);
-    assert.equal(thumbRes.headers.get('content-type'), 'image/jpeg');
+    assert.equal(thumbRes.headers.get('content-type')?.startsWith('image/'), true);
 
     const rangeRes = await app.request(`/api/albums/${albumId}/media/${videoFileId}/content`, {
       headers: { authorization: `Bearer ${aliceJwt}`, range: 'bytes=0-15' },

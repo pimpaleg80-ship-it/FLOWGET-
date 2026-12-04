@@ -21,6 +21,9 @@ export interface AlbumFolderStructure {
   photosFolderId: string;
   videosFolderId: string;
   otherMediaFolderId: string;
+  thumbnailFolderId?: string;
+  previewFolderId?: string;
+  largePreviewFolderId?: string;
 }
 
 export interface StreamObjectResult {

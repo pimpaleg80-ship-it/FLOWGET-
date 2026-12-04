@@ -140,9 +140,15 @@ export function MediaLightboxModal({
         ) : (
           <img
             key={item.id}
-            src={item.content_url || item.preview_url}
+            src={item.large_preview_url || item.preview_url || item.content_url}
             alt={item.original_filename}
             className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+            onError={(e) => {
+              if (e.currentTarget.dataset.retried !== '1' && item.content_url) {
+                e.currentTarget.dataset.retried = '1';
+                e.currentTarget.src = item.content_url;
+              }
+            }}
           />
         )}
 

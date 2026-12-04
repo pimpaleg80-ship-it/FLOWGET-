@@ -212,8 +212,9 @@ export class AlbumService {
       `INSERT INTO events
          (id, photographer_id, name, event_type, event_date, location, description,
           access_mode, status, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
+          thumbnail_folder_id, preview_folder_id, large_preview_folder_id,
           downloads_enabled, upload_enabled, expires_at, retention_days, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
       [
         albumId,
         photographerId,
@@ -227,6 +228,9 @@ export class AlbumService {
         folders.photosFolderId ?? null,
         folders.videosFolderId ?? null,
         folders.otherMediaFolderId ?? null,
+        folders.thumbnailFolderId ?? null,
+        folders.previewFolderId ?? null,
+        folders.largePreviewFolderId ?? null,
         downloadsVal,
         uploadEnabledVal,
         input.expires_at ?? null,

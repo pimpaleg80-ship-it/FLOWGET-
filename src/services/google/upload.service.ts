@@ -9,6 +9,7 @@ import {
 } from '../../security/magic-bytes.ts';
 import { AlbumService } from '../albums/album.service.ts';
 import { EntitlementError, PlansService } from '../billing/plans.service.ts';
+import { ImageJobService } from '../images/image-job.service.ts';
 import { decryptCredential, encryptCredential } from '../security/encryption.service.ts';
 import { sha256Hex } from '../security/token-hash.service.ts';
 
@@ -412,20 +413,26 @@ export class UploadService {
     });
 
     let jobId: string | null = null;
-    if (!immediateReady) {
+    if (mediaCategory === 'image') {
       jobId = await enqueueJob(this.ctx.db, {
         eventId: session.event_id,
         photoAssetId: photoId,
         photographerId,
         jobType: 'generate_preview',
       });
-    } else if (mediaCategory === 'image') {
+      // Run bounded single-image Sharp processing inline so derivatives are ready immediately.
+      const imgJobs = new ImageJobService(this.ctx);
+      const claimed = await imgJobs.claimNextJob(photoId).catch(() => null);
+      if (claimed) {
+        await imgJobs.processJob(claimed).catch(() => null);
+      }
+
       const fsSetting = await this.ctx.db.get<{ enabled: number | boolean }>(
         `SELECT enabled FROM face_search_settings WHERE event_id = $1`,
         [session.event_id],
       );
       if (fsSetting && Boolean(fsSetting.enabled)) {
-        jobId = await enqueueJob(this.ctx.db, {
+        await enqueueJob(this.ctx.db, {
           eventId: session.event_id,
           photoAssetId: photoId,
           photographerId,

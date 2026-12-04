@@ -13,6 +13,9 @@ export interface DriveAlbumFolders {
   photosFolderId: string;
   videosFolderId: string;
   otherMediaFolderId: string;
+  thumbnailFolderId: string;
+  previewFolderId: string;
+  largePreviewFolderId: string;
 }
 
 export interface DriveFileMeta {
@@ -175,15 +178,59 @@ export class GoogleDriveService {
     const token = await this.tokens.getAccessToken(photographerId);
 
     const existing = await this.findFolderByNameWithToken(token, sanitizeDriveFolderName(albumTitle), albumsFolderId);
-    const folderName = existing ? `${sanitizeDriveFolderName(albumTitle)}_${albumId.slice(0, 6)}` : sanitizeDriveFolderName(albumTitle);
+    const folderName = existing ? `album_${albumId.slice(0, 8)}_${sanitizeDriveFolderName(albumTitle)}` : sanitizeDriveFolderName(albumTitle);
     const folderId = await this.createFolderWithToken(token, folderName, albumsFolderId);
 
-    const [photosFolderId, videosFolderId, otherMediaFolderId] = await Promise.all([
-      this.findOrCreateFolderWithToken(token, 'Photos', folderId),
+    const [photosFolderId, videosFolderId, otherMediaFolderId, thumbnailFolderId, previewFolderId, largePreviewFolderId] = await Promise.all([
+      this.findOrCreateFolderWithToken(token, 'Originals', folderId),
       this.findOrCreateFolderWithToken(token, 'Videos', folderId),
       this.findOrCreateFolderWithToken(token, 'Other_Media', folderId),
+      this.findOrCreateFolderWithToken(token, 'Thumbnails', folderId),
+      this.findOrCreateFolderWithToken(token, 'Previews', folderId),
+      this.findOrCreateFolderWithToken(token, 'LargePreviews', folderId),
     ]);
-    return { folderId, photosFolderId, videosFolderId, otherMediaFolderId };
+    return { folderId, photosFolderId, videosFolderId, otherMediaFolderId, thumbnailFolderId, previewFolderId, largePreviewFolderId };
+  }
+
+  async ensureVariantFolders(
+    photographerId: string,
+    albumFolderId: string,
+  ): Promise<{ thumbnailFolderId: string; previewFolderId: string; largePreviewFolderId: string }> {
+    const token = await this.tokens.getAccessToken(photographerId);
+    const [thumbnailFolderId, previewFolderId, largePreviewFolderId] = await Promise.all([
+      this.findOrCreateFolderWithToken(token, 'Thumbnails', albumFolderId),
+      this.findOrCreateFolderWithToken(token, 'Previews', albumFolderId),
+      this.findOrCreateFolderWithToken(token, 'LargePreviews', albumFolderId),
+    ]);
+    return { thumbnailFolderId, previewFolderId, largePreviewFolderId };
+  }
+
+  async uploadBufferResumable(input: {
+    photographerId: string;
+    folderId: string;
+    filename: string;
+    mimeType: string;
+    buffer: Buffer;
+  }): Promise<string> {
+    const { sessionUri } = await this.initResumableUpload({
+      photographerId: input.photographerId,
+      folderId: input.folderId,
+      filename: input.filename,
+      mimeType: input.mimeType,
+      totalBytes: input.buffer.length,
+    });
+    const res = await this.uploadChunk({
+      sessionUri,
+      chunk: input.buffer,
+      startByte: 0,
+      endByte: input.buffer.length - 1,
+      totalBytes: input.buffer.length,
+      mimeType: input.mimeType,
+    });
+    if (!res.completed || !res.storageObjectId) {
+      throw new GoogleDriveApiError('DRIVE_UPLOAD_INCOMPLETE', 'Drive derivative upload did not complete', 502);
+    }
+    return res.storageObjectId;
   }
 
   async verifyExistingFolder(photographerId: string, folderId: string): Promise<{ id: string; name: string }> {

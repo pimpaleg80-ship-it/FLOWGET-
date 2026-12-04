@@ -46,6 +46,16 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('photo_assets', 'retry_count', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('photo_assets', 'last_error', 'TEXT');
     this.ensureColumn('events', 'upload_enabled', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('events', 'thumbnail_folder_id', 'TEXT');
+    this.ensureColumn('events', 'preview_folder_id', 'TEXT');
+    this.ensureColumn('events', 'large_preview_folder_id', 'TEXT');
+    this.ensureColumn('photo_assets', 'thumbnail_file_id', 'TEXT');
+    this.ensureColumn('photo_assets', 'preview_file_id', 'TEXT');
+    this.ensureColumn('photo_assets', 'large_preview_file_id', 'TEXT');
+    this.ensureColumn('photo_assets', 'thumbnail_size', 'INTEGER');
+    this.ensureColumn('photo_assets', 'preview_size', 'INTEGER');
+    this.ensureColumn('photo_assets', 'large_preview_size', 'INTEGER');
+    this.ensureColumn('photo_assets', 'processing_error', 'TEXT');
   }
 
   private ensureColumn(table: string, col: string, def: string): void {

@@ -53,6 +53,7 @@ export interface StudioMediaItem {
   created_at?: string;
   modified_at?: string;
   preview_url: string;
+  large_preview_url?: string;
   thumbnail_url: string;
   content_url: string;
   download_url: string;

@@ -9,7 +9,7 @@ import type {
   UpdateEventInput,
 } from '../../shared/types/studio.ts';
 
-const CHUNK_SIZE = 1024 * 1024; // 1 MiB (4 * 256 KiB Drive multiple & well within 4.5 MB Vercel limit)
+const CHUNK_SIZE = 3 * 1024 * 1024; // 3 MiB (12 * 256 KiB Drive multiple & under 4.5 MB Vercel limit)
 const HASH_THRESHOLD_BYTES = 25 * 1024 * 1024;
 
 function headers(token?: string): Record<string, string> {

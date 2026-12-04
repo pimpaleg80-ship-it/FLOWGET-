@@ -235,7 +235,7 @@ export async function uploadPublicMedia(
 
   const sessionId = initJson.data.id;
   let offset = Number(initJson.data.uploaded_bytes || 0);
-  const chunkSize = 1024 * 1024;
+  const chunkSize = 3 * 1024 * 1024; // 3 MiB (12 * 256 KiB Drive multiple & under 4.5 MB Vercel limit)
   while (offset < file.size) {
     const end = Math.min(file.size, offset + chunkSize);
     const buf = await file.slice(offset, end).arrayBuffer();

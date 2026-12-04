@@ -32,6 +32,12 @@ export interface MediaAssetRow {
   drive_thumbnail_link: string | null;
   drive_thumbnail_cached_at: string | null;
   drive_modified_at: string | null;
+  thumbnail_file_id?: string | null;
+  preview_file_id?: string | null;
+  large_preview_file_id?: string | null;
+  thumbnail_size?: number | null;
+  preview_size?: number | null;
+  large_preview_size?: number | null;
   captured_at: string | null;
   status: string;
   created_at: string;
@@ -150,8 +156,10 @@ export class MediaService {
         created_at: r.created_at,
         modified_at: r.drive_modified_at ?? r.updated_at,
         thumbnail_url: `${base}/thumbnail`,
-        preview_url: `${base}/thumbnail`,
+        preview_url: `${base}/thumbnail?size=medium`,
+        large_preview_url: `/api/media/${r.id}/large-preview`,
         content_url: `${base}/content`,
+        original_url: `${base}/content`,
         download_url: `${base}/download`,
       };
     });
@@ -184,16 +192,38 @@ export class MediaService {
 
   async serveThumbnail(
     asset: MediaAssetRow,
-    size: 'thumb' | 'medium' = 'thumb',
+    size: 'thumb' | 'medium' | 'large' = 'thumb',
     ifNoneMatch?: string,
+    isPublicCache = false,
   ): Promise<Response> {
     const etag = `"thumb-${asset.id}-${size}-${asset.updated_at}"`;
+    const cacheHeader = isPublicCache ? 'public, max-age=300' : 'private, max-age=60, no-transform';
     if (ifNoneMatch && ifNoneMatch === etag) {
-      return new Response(null, { status: 304, headers: { etag, 'cache-control': 'private, max-age=300' } });
+      return new Response(null, { status: 304, headers: { etag, 'cache-control': cacheHeader } });
+    }
+
+    // Serve Sharp-generated Drive WebP variant directly when available.
+    const variantFileId =
+      size === 'large'
+        ? asset.large_preview_file_id
+        : size === 'medium'
+          ? asset.preview_file_id
+          : asset.thumbnail_file_id;
+    if (variantFileId && this.ctx.storage.streamObject) {
+      const streamed = await this.ctx.storage.streamObject(asset.photographer_id, variantFileId);
+      return new Response(streamed.stream, {
+        status: 200,
+        headers: {
+          'content-type': 'image/webp',
+          etag,
+          'cache-control': cacheHeader,
+          'x-content-type-options': 'nosniff',
+        },
+      });
     }
 
     if (asset.storage_provider === 'gdrive' && this.ctx.gdrive) {
-      const widthPx = size === 'medium' ? 1200 : 480;
+      const widthPx = size === 'large' ? 2000 : size === 'medium' ? 1200 : 480;
       const cacheFresh =
         asset.drive_thumbnail_cached_at &&
         Date.now() - Date.parse(asset.drive_thumbnail_cached_at) < 20 * 60 * 1000;
@@ -244,7 +274,7 @@ export class MediaService {
     }
 
     // Local disk fallback: serve cached WebP preview or generate lazily / return original if non-sharp format.
-    const filePath = previewPath(this.ctx.config, asset.event_id, asset.id, size);
+    const filePath = previewPath(this.ctx.config, asset.event_id, asset.id, size === 'large' ? 'medium' : size);
     if (fs.existsSync(filePath)) {
       const buf = await fsp.readFile(filePath);
       return new Response(new Uint8Array(buf), {

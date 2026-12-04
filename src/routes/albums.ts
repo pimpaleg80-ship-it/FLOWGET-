@@ -185,6 +185,31 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
   app.patch('/update', (c) => handleUpdate(c));
   app.patch('/:albumId', (c) => handleUpdate(c, c.req.param('albumId')));
+  app.patch('/:albumId/visibility', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const raw = (await c.req.json().catch(() => ({}))) as {
+      visibility?: 'public' | 'private';
+      access_mode?: 'public' | 'pin' | 'otp' | 'private';
+      upload_enabled?: boolean;
+    };
+    const accessMode = raw.access_mode ?? raw.visibility;
+    try {
+      const res = await albums.updateAlbum(
+        actor.photographerId,
+        c.req.param('albumId'),
+        {
+          ...(accessMode ? { access_mode: accessMode } : {}),
+          ...(raw.upload_enabled !== undefined ? { upload_enabled: Boolean(raw.upload_enabled) } : {}),
+        },
+        resolveGalleryBaseUrl(c, appCtx),
+      );
+      if ('error' in res) return c.json({ ok: false, error: { code: res.code, message: res.error } }, res.status);
+      return c.json({ ok: true, data: { album: res.album } });
+    } catch (err) {
+      return handleDriveError(c, err);
+    }
+  });
 
   const handleStatusTransition = async (c: Context, status: 'published' | 'archived' | 'active') => {
     const actor = await authenticateActivePhotographer(c, appCtx);

@@ -104,8 +104,39 @@ export function createMediaRoutes(appCtx: AppContext): Hono {
     const asset = await resolveAccessibleAsset(c, appCtx, c.req.param('fileId'));
     if (asset instanceof Response) return asset;
     try {
-      const size = c.req.query('size') === 'medium' ? 'medium' : 'thumb';
+      const q = c.req.query('size');
+      const size = q === 'large' ? 'large' : q === 'medium' ? 'medium' : 'thumb';
       return await media.serveThumbnail(asset, size, c.req.header('if-none-match'));
+    } catch (err) {
+      return handleMediaError(c, err);
+    }
+  });
+
+  app.get('/:fileId/preview', async (c) => {
+    const asset = await resolveAccessibleAsset(c, appCtx, c.req.param('fileId'));
+    if (asset instanceof Response) return asset;
+    try {
+      return await media.serveThumbnail(asset, 'medium', c.req.header('if-none-match'));
+    } catch (err) {
+      return handleMediaError(c, err);
+    }
+  });
+
+  app.get('/:fileId/large-preview', async (c) => {
+    const asset = await resolveAccessibleAsset(c, appCtx, c.req.param('fileId'));
+    if (asset instanceof Response) return asset;
+    try {
+      return await media.serveThumbnail(asset, 'large', c.req.header('if-none-match'));
+    } catch (err) {
+      return handleMediaError(c, err);
+    }
+  });
+
+  app.get('/:fileId/original', async (c) => {
+    const asset = await resolveAccessibleAsset(c, appCtx, c.req.param('fileId'));
+    if (asset instanceof Response) return asset;
+    try {
+      return await media.serveContent(asset, c.req.header('range'), c.req.header('if-none-match'));
     } catch (err) {
       return handleMediaError(c, err);
     }

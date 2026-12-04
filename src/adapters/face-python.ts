@@ -10,12 +10,17 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
   private baseUrl: string;
 
   constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.replace(/\/$/, '');
+    const normalized = (baseUrl || 'http://127.0.0.1:8100').trim();
+    this.baseUrl = normalized.endsWith('/') ? normalized : `${normalized}/`;
+  }
+
+  private endpoint(pathname: string): URL {
+    return new URL(pathname.replace(/^\/+/, ''), this.baseUrl);
   }
 
   async health(): Promise<{ ok: boolean; modelsReady: boolean }> {
     try {
-      const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(3000) });
+      const res = await fetch(this.endpoint('health'), { signal: AbortSignal.timeout(3000) });
       if (!res.ok) return { ok: false, modelsReady: false };
       const body = (await res.json()) as { ok?: boolean; models_ready?: boolean };
       return { ok: Boolean(body.ok), modelsReady: Boolean(body.models_ready) };
@@ -27,7 +32,7 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
   async extractFaces(imageBuffer: Buffer, filename = 'photo.jpg'): Promise<ExtractedFace[]> {
     const form = new FormData();
     form.append('image', new Blob([new Uint8Array(imageBuffer)], { type: 'image/jpeg' }), filename);
-    const res = await fetch(`${this.baseUrl}/v1/extract`, {
+    const res = await fetch(this.endpoint('v1/extract'), {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(30_000),
@@ -55,7 +60,7 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
     form.append('candidates_json', JSON.stringify(candidates));
     form.append('threshold', String(threshold));
 
-    const res = await fetch(`${this.baseUrl}/v1/search`, {
+    const res = await fetch(this.endpoint('v1/search'), {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(20_000),

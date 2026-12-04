@@ -1,16 +1,59 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist",
-  "functions": {
-    "api/index.ts": {
-      "includeFiles": "migrations/**",
-      "maxDuration": 60
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "vite",
+      "buildCommand": "npm run build",
+      "outputDirectory": "dist",
+      "functions": {
+        "api/index.ts": {
+          "includeFiles": "migrations/**",
+          "maxDuration": 60
+        }
+      },
+      "bindings": [
+        {
+          "type": "service",
+          "service": "face_service",
+          "format": "url",
+          "env": "FACE_SERVICE_URL"
+        }
+      ]
+    },
+    "face_service": {
+      "root": "face_service",
+      "framework": "fastapi",
+      "entrypoint": "main:app"
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/health", "destination": "/api/index" },
-    { "source": "/((?!api/|assets/|images/).*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "app",
+        "path": "/api/index"
+      }
+    },
+    {
+      "source": "/health",
+      "destination": {
+        "service": "app",
+        "path": "/api/index"
+      }
+    },
+    {
+      "source": "/((?!api/|assets/|images/).*)",
+      "destination": {
+        "service": "app",
+        "path": "/index.html"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "app"
+      }
+    }
   ]
 }

@@ -120,4 +120,8 @@ export class LocalAuthProvider implements AuthProvider {
   async logoutSession(_token: string): Promise<void> {
     // Stateless local JWTs expire naturally and are cleared client-side.
   }
+
+  async deleteUser(_profileId: string): Promise<void> {
+    // Local users are removed directly via profile deletion.
+  }
 }

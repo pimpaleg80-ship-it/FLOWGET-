@@ -134,6 +134,10 @@ export const saasAdminApi = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ status, reason }),
     }),
+  deleteCustomer: (id: string) =>
+    req(`/api/v1/admin/customers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getStorage: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/storage'),
   getCoupons: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/coupons'),
   createCoupon: (body: Record<string, unknown>) =>

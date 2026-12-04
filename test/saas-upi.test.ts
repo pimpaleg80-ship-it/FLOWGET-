@@ -299,5 +299,9 @@ describe('FLUXGET SaaS: Free Trial, UPI Payments, Reconciliation, PDF Invoices, 
     const createdPhId = (createdUser.json.data as { photographer_id: string }).photographer_id;
     const reassign = await req('POST', `/api/v1/admin/customers/${createdPhId}/plan`, { plan_id: 'pro-monthly' }, adminJwt);
     assert.equal(reassign.status, 200);
+
+    const delUser = await req('DELETE', `/api/v1/admin/customers/${createdPhId}`, undefined, adminJwt);
+    assert.equal(delUser.status, 200);
+    assert.equal((await req('GET', `/api/v1/admin/customers/${createdPhId}`, undefined, adminJwt)).status, 404);
   });
 });

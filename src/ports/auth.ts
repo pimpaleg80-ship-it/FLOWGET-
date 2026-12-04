@@ -38,6 +38,7 @@ export interface AuthProvider {
     password?: string;
   }): Promise<{ profileId: string; temporaryPassword?: string }>;
   setUserSuspended(profileId: string, suspended: boolean): Promise<void>;
+  deleteUser?(profileId: string): Promise<void>;
   loginWithPassword(email: string, password: string): Promise<AuthTokenResult | null>;
   signupWithPassword(input: {
     email: string;

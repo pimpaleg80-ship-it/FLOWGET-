@@ -441,6 +441,38 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     }
   });
 
+  app.delete('/customers/:photographerId', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const phId = c.req.param('photographerId');
+    const row = await appCtx.db.get<{ id: string; profile_id: string; email: string; role: string }>(
+      `SELECT ph.id, ph.profile_id, pr.email, pr.role
+       FROM photographers ph JOIN profiles pr ON pr.id = ph.profile_id
+       WHERE ph.id = $1`,
+      [phId],
+    );
+    if (!row) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    if (row.role === 'admin' || row.profile_id === actor.profileId) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Admin accounts cannot be deleted here' } }, 403);
+    }
+    try {
+      await appCtx.auth.deleteUser?.(row.profile_id);
+      await appCtx.db.run(`DELETE FROM profiles WHERE id = $1`, [row.profile_id]);
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.customer.delete',
+        resourceType: 'photographer',
+        resourceId: phId,
+        metadata: { email: row.email },
+        ip: getClientIp(c),
+      });
+      return c.json({ ok: true, data: { deleted: true, photographer_id: phId } });
+    } catch (err) {
+      return handleErr(c, err);
+    }
+  });
+
   app.get('/storage', async (c) => {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;

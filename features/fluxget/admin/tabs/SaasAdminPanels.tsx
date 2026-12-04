@@ -21,6 +21,7 @@ export function SaasAdminPanels({
   // Interactive form states
   const [searchQ, setSearchQ] = useState('');
   const [customerDetail, setCustomerDetail] = useState<Record<string, unknown> | null>(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [newUserForm, setNewUserForm] = useState({ full_name: '', email: '', password: '', plan_id: '' });
   const [assignPlanPick, setAssignPlanPick] = useState<Record<string, string>>({});
   const [newPlanForm, setNewPlanForm] = useState({
@@ -548,7 +549,7 @@ export function SaasAdminPanels({
                     value={selectedPlanId}
                     onChange={(e) => setAssignPlanPick((p) => ({ ...p, [cid]: e.target.value }))}
                   >
-                    <option value="">Assign plan…</option>
+                    <option value="">Grant plan…</option>
                     {planOptions.map((pl) => (
                       <option key={String(pl.id)} value={String(pl.id)}>
                         {String(pl.name)}
@@ -563,42 +564,94 @@ export function SaasAdminPanels({
                         void saasAdminApi
                           .assignCustomerPlan(cid, selectedPlanId)
                           .then(() => {
-                            onToast('Plan assigned');
+                            onToast('Plan granted');
                             setAssignPlanPick((p) => ({ ...p, [cid]: '' }));
                             void load();
                           })
-                          .catch((err) => onToast(err instanceof Error ? err.message : 'Plan assign failed'))
+                          .catch((err) => onToast(err instanceof Error ? err.message : 'Plan grant failed'))
                       }
                     >
-                      Apply
+                      Grant Plan
                     </button>
                   )}
-                  <button type="button" className="fx-btn fx-sm" onClick={() => void saasAdminApi.getCustomerDetail(cid).then(setCustomerDetail)}>Inspect</button>
+                  <button type="button" className="fx-btn fx-sm" onClick={() => void saasAdminApi.getCustomerDetail(cid).then(setCustomerDetail)}>Details</button>
                   <button
                     type="button"
                     className="fx-btn fx-sm"
                     onClick={() =>
                       void saasAdminApi
                         .setCustomerStatus(cid, c.status === 'active' ? 'suspended' : 'active', 'Admin console toggle')
-                        .then(() => { onToast('Customer status updated'); void load(); })
+                        .then(() => { onToast(c.status === 'active' ? 'Access suspended' : 'Access granted'); void load(); })
                     }
                   >
-                    {c.status === 'active' ? 'Suspend' : 'Reactivate'}
+                    {c.status === 'active' ? 'Suspend' : 'Grant Access'}
                   </button>
+                  {confirmDeleteUserId === cid ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fx-btn fx-sm"
+                        style={{ borderColor: '#dc2626', color: '#dc2626' }}
+                        onClick={() =>
+                          void saasAdminApi
+                            .deleteCustomer(cid)
+                            .then(() => {
+                              setConfirmDeleteUserId(null);
+                              if ((customerDetail?.customer as Record<string, unknown> | undefined)?.id === cid) {
+                                setCustomerDetail(null);
+                              }
+                              onToast('User deleted');
+                              void load();
+                            })
+                            .catch((err) => onToast(err instanceof Error ? err.message : 'Delete failed'))
+                        }
+                      >
+                        Confirm Delete
+                      </button>
+                      <button type="button" className="fx-btn fx-sm" onClick={() => setConfirmDeleteUserId(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <button type="button" className="fx-btn fx-sm" onClick={() => setConfirmDeleteUserId(cid)}>
+                      Delete
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
-        {customerDetail && (
-          <div className="fx-pane p-4 text-[12.5px]">
-            <div className="mb-2 flex justify-between font-bold">
-              <span>Customer Detail ({String((customerDetail.customer as Record<string, unknown>)?.email || '')})</span>
-              <button type="button" className="underline" onClick={() => setCustomerDetail(null)}>Close</button>
+        {customerDetail && (() => {
+          const cust = (customerDetail.customer as Record<string, unknown>) ?? {};
+          const ent = (customerDetail.entitlement as Record<string, unknown>) ?? {};
+          const plan = (ent.plan as Record<string, unknown>) ?? null;
+          const usage = (ent.usage as Record<string, unknown>) ?? {};
+          const payments = (customerDetail.payments as Array<Record<string, unknown>>) ?? [];
+          return (
+            <div className="fx-pane grid gap-3 p-4 text-[13px]">
+              <div className="flex items-center justify-between border-b pb-2 font-bold" style={{ borderColor: 'var(--line)' }}>
+                <span>{String(cust.display_name || cust.email || 'User')}</span>
+                <button type="button" className="text-[12px] underline" onClick={() => setCustomerDetail(null)}>Close</button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-4">
+                <div><div className="fx-m text-[11px]">Email</div><div>{String(cust.email || '—')}</div></div>
+                <div><div className="fx-m text-[11px]">Account Status</div><div className="capitalize">{String(cust.status || '—')}</div></div>
+                <div><div className="fx-m text-[11px]">Current Plan</div><div>{plan ? String(plan.name) : 'No active plan'}</div></div>
+                <div><div className="fx-m text-[11px]">Albums / Storage</div><div>{String(usage.events_total ?? 0)} albums · {sizeOf(Number(usage.storage_bytes || 0) / (1024 * 1024))}</div></div>
+              </div>
+              {payments.length > 0 && (
+                <div className="grid gap-1 border-t pt-2 text-[12px]" style={{ borderColor: 'var(--line)' }}>
+                  <div className="font-semibold">Recent Payments</div>
+                  {payments.slice(0, 5).map((p) => (
+                    <div key={String(p.id)} className="flex justify-between">
+                      <span>{String(p.payment_ref)} · {String(p.status)}</span>
+                      <span>{inrFromPaise(p.expected_amount_paise)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <pre className="max-h-56 overflow-auto text-[11.5px]">{JSON.stringify(customerDetail, null, 2)}</pre>
-          </div>
-        )}
+          );
+        })()}
       </div>
     );
   }
@@ -834,8 +887,23 @@ export function SaasAdminPanels({
           <p className="fx-m">No records yet.</p>
         ) : (
           rows.map((row, idx) => (
-            <div key={String(row.id ?? idx)} className="rounded-lg border p-2.5" style={{ borderColor: 'var(--line)' }}>
-              <code className="break-all text-[11.5px]">{JSON.stringify(row)}</code>
+            <div key={String(row.id ?? idx)} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5" style={{ borderColor: 'var(--line)' }}>
+              {section === 'subscriptions' ? (
+                <>
+                  <span><strong>{String(row.display_name || row.email)}</strong> ({String(row.email || '')}) · {String(row.plan_name || '')}</span>
+                  <span className="fx-m">{String(row.status || '')} · {inrFromPaise(row.price_paise)} · Ends {String(row.current_period_end || '').slice(0, 10)}</span>
+                </>
+              ) : section === 'storage' ? (
+                <>
+                  <span><strong>{String(row.display_name || row.email)}</strong> ({String(row.email || '')})</span>
+                  <span className="fx-m">Drive: {String(row.drive_status || 'not connected')} · Albums: {String(row.event_count ?? 0)} · {sizeOf(Number(row.storage_bytes || 0) / (1024 * 1024))}</span>
+                </>
+              ) : (
+                <>
+                  <span><strong>{String(row.action || 'Activity')}</strong> · {String(row.actor_role || '')} · {String(row.resource_type || '')}</span>
+                  <span className="fx-m">{String(row.created_at || '').slice(0, 19).replace('T', ' ')}</span>
+                </>
+              )}
             </div>
           ))
         )}

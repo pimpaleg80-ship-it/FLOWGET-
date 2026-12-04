@@ -410,4 +410,14 @@ export class SupabaseAuthProvider implements AuthProvider {
       throw new Error(`Supabase user status update failed (${res.status})`);
     }
   }
+
+  async deleteUser(profileId: string): Promise<void> {
+    const res = await fetch(`${this.config.supabaseUrl}/auth/v1/admin/users/${profileId}`, {
+      method: 'DELETE',
+      headers: this.serviceHeaders(),
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`Account deletion failed (${res.status})`);
+    }
+  }
 }

@@ -3,7 +3,6 @@ import { AlertCircle, CheckCircle2, FolderOpen, HardDrive, Link2, RefreshCw, Unp
 import type { StudioDriveStatus } from '../../shared/types/studio.ts';
 
 interface DriveConnectionCardProps {
-  mode: 'demo' | 'api';
   drive: StudioDriveStatus | null;
   onConnect: () => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -12,7 +11,6 @@ interface DriveConnectionCardProps {
 }
 
 export function DriveConnectionCard({
-  mode,
   drive,
   onConnect,
   onRefresh,
@@ -35,26 +33,6 @@ export function DriveConnectionCard({
       setBusy(false);
     }
   };
-
-  if (mode === 'demo') {
-    return (
-      <section className="fg-studio-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex items-center gap-3">
-          <span className="grid h-10 w-10 place-items-center rounded-full" style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}>
-            <HardDrive size={18} aria-hidden="true" />
-          </span>
-          <div>
-            <div className="text-[14px] font-bold" style={{ color: 'var(--maroon)' }}>
-              Google Drive Storage (Demo Preview)
-            </div>
-            <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
-              Sign in with your photographer account to connect your real Google Drive (<code>FLUXGET/Albums</code>).
-            </div>
-          </div>
-        </div>
-      </section>
-    );
-  }
 
   const isConnected = drive?.status === 'connected' && drive.mode === 'gdrive';
   const needsReconnect = drive?.status === 'reconnect_required';

@@ -42,6 +42,9 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('photo_assets', 'drive_modified_at', 'TEXT');
     this.ensureColumn('upload_sessions', 'media_type', "TEXT NOT NULL DEFAULT 'image'");
     this.ensureColumn('upload_sessions', 'drive_folder_id', 'TEXT');
+    this.ensureColumn('profiles', 'is_superadmin', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('photo_assets', 'retry_count', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('photo_assets', 'last_error', 'TEXT');
   }
 
   private ensureColumn(table: string, col: string, def: string): void {

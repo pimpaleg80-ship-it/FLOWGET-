@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   email TEXT NOT NULL UNIQUE,
   full_name TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'photographer')),
+  is_superadmin INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -125,7 +126,9 @@ CREATE TABLE IF NOT EXISTS photo_assets (
   drive_thumbnail_cached_at TEXT,
   drive_modified_at TEXT,
   captured_at TEXT,
-  status TEXT NOT NULL CHECK (status IN ('uploading', 'processing', 'ready', 'failed', 'deleting', 'deleted')),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'uploading', 'uploaded', 'processing', 'ready', 'failed', 'retry_pending', 'deleting', 'deleted')),
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
   deletion_error TEXT,
   deleted_at TEXT,
   created_at TEXT NOT NULL,
@@ -251,3 +254,290 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_actor_time ON audit_logs(actor_profile_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_resource ON audit_logs(resource_type, resource_id);
+
+-- Phase 2 SaaS tables (multi-photographer events, plans, subscriptions, UPI payments,
+-- reconciliation, invoices, refunds, coupons, isolated demo environment)
+CREATE TABLE IF NOT EXISTS event_members (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'co_photographer' CHECK (role IN ('owner', 'co_photographer')),
+  added_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(event_id, photographer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_members_photographer ON event_members(photographer_id);
+
+CREATE TABLE IF NOT EXISTS plans (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  billing_period TEXT NOT NULL CHECK (billing_period IN ('trial', 'day', 'month', 'year')),
+  duration_days INTEGER NOT NULL,
+  price_paise INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  event_limit INTEGER NOT NULL DEFAULT 1,
+  storage_limit_bytes INTEGER NOT NULL DEFAULT 5368709120,
+  media_limit INTEGER NOT NULL DEFAULT 500,
+  features_json TEXT NOT NULL DEFAULT '[]',
+  is_trial INTEGER NOT NULL DEFAULT 0,
+  trial_days INTEGER NOT NULL DEFAULT 14,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO plans
+  (id, slug, name, description, billing_period, duration_days, price_paise, currency, event_limit, storage_limit_bytes, media_limit, features_json, is_trial, trial_days, is_active, sort_order, created_at, updated_at)
+VALUES
+  ('10000000-0000-4000-8000-000000000001', 'free-trial', 'Free Trial', 'Try FLUXGET with 1 event total and full QR gallery delivery.', 'trial', 14, 0, 'INR', 1, 5368709120, 500, '["1 event maximum total","Google Drive integration","QR code & public gallery","Original downloads"]', 1, 14, 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+  ('10000000-0000-4000-8000-000000000002', 'day-pass', 'Day Event Pass', 'Single-day or weekend wedding & corporate event delivery.', 'day', 1, 19900, 'INR', 3, 26843545600, 5000, '["Up to 3 active events","Google Drive original backups","PIN / OTP QR protection","ZIP batch downloads"]', 0, 0, 1, 2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+  ('10000000-0000-4000-8000-000000000003', 'pro-monthly', 'Pro Monthly', 'Built for independent photographers running weekly events.', 'month', 30, 79900, 'INR', 25, 107374182400, 50000, '["Up to 25 events","Co-photographer collaboration","AI selfie photo finder","Custom branding & analytics"]', 0, 0, 1, 3, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+  ('10000000-0000-4000-8000-000000000004', 'ultra-monthly', 'Ultra Studio Monthly', 'High-volume studios, agencies, and multi-photographer teams.', 'month', 30, 199900, 'INR', 200, 536870912000, 250000, '["Up to 200 events","Multi-photographer workspaces","Priority processing queue","Dedicated archive & export"]', 0, 0, 1, 4, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+  ('10000000-0000-4000-8000-000000000005', 'pro-yearly', 'Pro Yearly', 'Annual studio plan with 2 months savings.', 'year', 365, 799000, 'INR', 50, 268435456000, 100000, '["Up to 50 events","Everything in Pro Monthly","2 months free vs monthly","Annual GST-ready PDF invoices"]', 0, 0, 1, 5, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+  ('10000000-0000-4000-8000-000000000006', 'ultra-yearly', 'Ultra Studio Yearly', 'Annual multi-studio plan for flagship wedding & event teams.', 'year', 365, 1999000, 'INR', 500, 1099511627776, 500000, '["Up to 500 events","Unlimited co-photographers","Full analytics & audit trail","Annual studio invoicing"]', 0, 0, 1, 6, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK (status IN ('TRIAL', 'ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'EXPIRED', 'CANCELLED', 'SUSPENDED')),
+  is_trial INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  current_period_start TEXT NOT NULL,
+  current_period_end TEXT NOT NULL,
+  trial_ends_at TEXT,
+  cancelled_at TEXT,
+  suspended_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_photographer ON subscriptions(photographer_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_one_current
+  ON subscriptions(photographer_id)
+  WHERE status IN ('TRIAL', 'ACTIVE', 'PAST_DUE', 'GRACE_PERIOD');
+
+CREATE TABLE IF NOT EXISTS subscription_history (
+  id TEXT PRIMARY KEY,
+  subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  from_plan_id TEXT REFERENCES plans(id) ON DELETE SET NULL,
+  to_plan_id TEXT REFERENCES plans(id) ON DELETE SET NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  reason TEXT,
+  actor_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS upi_payment_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default' CHECK (id = 'default'),
+  upi_id TEXT NOT NULL DEFAULT '',
+  payee_name TEXT NOT NULL DEFAULT 'FLUXGET',
+  business_name TEXT NOT NULL DEFAULT 'FLUXGET Studio SaaS',
+  business_address TEXT NOT NULL DEFAULT '',
+  tax_label TEXT NOT NULL DEFAULT '',
+  payment_instructions TEXT NOT NULL DEFAULT 'Scan the QR or tap Pay with UPI. After paying, submit your 12-digit UTR for bank credit verification.',
+  currency TEXT NOT NULL DEFAULT 'INR',
+  payments_enabled INTEGER NOT NULL DEFAULT 0,
+  bank_terms_acknowledged INTEGER NOT NULL DEFAULT 0,
+  bank_terms_acknowledged_at TEXT,
+  updated_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+  updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
+);
+INSERT OR IGNORE INTO upi_payment_settings (id) VALUES ('default');
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed_paise')),
+  discount_value INTEGER NOT NULL,
+  max_discount_paise INTEGER,
+  plan_id TEXT REFERENCES plans(id) ON DELETE SET NULL,
+  max_redemptions INTEGER,
+  per_customer_limit INTEGER NOT NULL DEFAULT 1,
+  redemptions_count INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_requests (
+  id TEXT PRIMARY KEY,
+  payment_ref TEXT NOT NULL UNIQUE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  subscription_id TEXT REFERENCES subscriptions(id) ON DELETE SET NULL,
+  plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+  coupon_id TEXT REFERENCES coupons(id) ON DELETE SET NULL,
+  request_type TEXT NOT NULL DEFAULT 'new' CHECK (request_type IN ('new', 'renewal', 'upgrade')),
+  base_amount_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  expected_amount_paise INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  payee_upi_id TEXT NOT NULL,
+  payee_name TEXT NOT NULL,
+  upi_uri TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT' CHECK (status IN (
+    'CREATED',
+    'PENDING_PAYMENT',
+    'SUBMITTED_FOR_VERIFICATION',
+    'UNDER_REVIEW',
+    'VERIFIED',
+    'PAID',
+    'REJECTED',
+    'EXPIRED',
+    'CANCELLED',
+    'REFUND_PENDING',
+    'REFUNDED'
+  )),
+  submitted_utr TEXT,
+  payer_note TEXT,
+  evidence_filename TEXT,
+  evidence_path TEXT,
+  submitted_at TEXT,
+  bank_transaction_id TEXT,
+  bank_reference TEXT,
+  verified_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  verified_at TEXT,
+  paid_at TEXT,
+  rejection_reason TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payments_photographer_created ON payment_requests(photographer_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_payments_status_created ON payment_requests(status, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_unique_active_utr
+  ON payment_requests(UPPER(submitted_utr))
+  WHERE submitted_utr IS NOT NULL AND status NOT IN ('REJECTED', 'EXPIRED', 'CANCELLED');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_unique_bank_txn
+  ON payment_requests(bank_transaction_id)
+  WHERE bank_transaction_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS coupon_redemptions (
+  id TEXT PRIMARY KEY,
+  coupon_id TEXT NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  payment_request_id TEXT NOT NULL REFERENCES payment_requests(id) ON DELETE CASCADE,
+  discount_paise INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(coupon_id, payment_request_id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_audit_logs (
+  id TEXT PRIMARY KEY,
+  payment_request_id TEXT NOT NULL REFERENCES payment_requests(id) ON DELETE CASCADE,
+  actor_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  actor_role TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  note TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bank_import_batches (
+  id TEXT PRIMARY KEY,
+  filename TEXT NOT NULL,
+  row_count INTEGER NOT NULL DEFAULT 0,
+  matched_count INTEGER NOT NULL DEFAULT 0,
+  duplicate_count INTEGER NOT NULL DEFAULT 0,
+  column_mapping_json TEXT NOT NULL DEFAULT '{}',
+  imported_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bank_transactions (
+  id TEXT PRIMARY KEY,
+  bank_reference TEXT NOT NULL,
+  utr TEXT,
+  amount_paise INTEGER NOT NULL,
+  txn_date TEXT NOT NULL,
+  payer_name TEXT,
+  payer_vpa TEXT,
+  narration TEXT,
+  source TEXT NOT NULL CHECK (source IN ('manual', 'csv')),
+  import_batch_id TEXT REFERENCES bank_import_batches(id) ON DELETE SET NULL,
+  matched_payment_id TEXT REFERENCES payment_requests(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'unmatched' CHECK (status IN ('unmatched', 'matched', 'ambiguous', 'ignored')),
+  imported_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  imported_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_txn_unique_ref
+  ON bank_transactions(UPPER(bank_reference), amount_paise, txn_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_txn_unique_utr
+  ON bank_transactions(UPPER(utr))
+  WHERE utr IS NOT NULL AND utr <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_txn_unique_matched_payment
+  ON bank_transactions(matched_payment_id)
+  WHERE matched_payment_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT NOT NULL UNIQUE,
+  payment_request_id TEXT NOT NULL UNIQUE REFERENCES payment_requests(id) ON DELETE CASCADE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  plan_name TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  customer_email TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  billing_period_start TEXT NOT NULL,
+  billing_period_end TEXT NOT NULL,
+  payment_reference TEXT NOT NULL,
+  business_details_json TEXT NOT NULL DEFAULT '{}',
+  issued_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS refunds (
+  id TEXT PRIMARY KEY,
+  payment_request_id TEXT NOT NULL REFERENCES payment_requests(id) ON DELETE CASCADE,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  amount_paise INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'REFUND_PENDING' CHECK (status IN ('REFUND_PENDING', 'REFUNDED', 'REJECTED')),
+  bank_transfer_ref TEXT,
+  refund_date TEXT,
+  requested_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  processed_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS demo_sessions (
+  id TEXT PRIMARY KEY,
+  visitor_label TEXT NOT NULL DEFAULT 'Demo Studio',
+  role TEXT NOT NULL DEFAULT 'photographer' CHECK (role IN ('photographer', 'admin')),
+  active_plan_slug TEXT NOT NULL DEFAULT 'free-trial',
+  subscription_status TEXT NOT NULL DEFAULT 'TRIAL',
+  events_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS demo_transactions (
+  id TEXT PRIMARY KEY,
+  demo_session_id TEXT NOT NULL REFERENCES demo_sessions(id) ON DELETE CASCADE,
+  payment_ref TEXT NOT NULL UNIQUE,
+  plan_id TEXT NOT NULL,
+  plan_name TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  payee_upi_id TEXT NOT NULL DEFAULT 'fluxget.demo@demoupi',
+  upi_uri TEXT NOT NULL,
+  submitted_utr TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT',
+  invoice_number TEXT,
+  refund_reason TEXT,
+  is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo = 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

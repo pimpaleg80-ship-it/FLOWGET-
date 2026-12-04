@@ -1,9 +1,7 @@
 import type {
   MediaQueryOptions,
   PaginatedMediaResponse,
-  StudioMediaItem,
 } from '../../shared/types/studio.ts';
-import { DEMO_EVENTS, DEMO_PHOTOS_BY_EVENT } from '../data/demoStudioData.ts';
 
 export interface PublicAlbumInfo {
   id: string;
@@ -34,34 +32,6 @@ export interface PublicAlbumLookup {
 }
 
 export async function fetchPublicAlbum(shareToken: string): Promise<PublicAlbumLookup> {
-  if (shareToken.startsWith('demo-')) {
-    const ev = DEMO_EVENTS[0];
-    const items = DEMO_PHOTOS_BY_EVENT[ev.id] ?? [];
-    return {
-      ok: true,
-      status: 200,
-      unlocked: true,
-      protection: 'none',
-      album: {
-        id: ev.id,
-        title: ev.name,
-        name: ev.name,
-        event_type: ev.event_type,
-        event_date: ev.event_date,
-        location: ev.location,
-        description: ev.description,
-        cover_thumbnail_url: items[0]?.thumbnail_url ?? null,
-        access_mode: 'public',
-        downloads_enabled: ev.downloads_enabled,
-        expires_at: null,
-        image_count: items.filter((i) => i.media_type === 'image').length,
-        video_count: items.filter((i) => i.media_type === 'video').length,
-        total_bytes: items.reduce((s, i) => s + i.byte_size, 0),
-        face_search_enabled: false,
-      },
-    };
-  }
-
   const res = await fetch(`/api/public/albums/${encodeURIComponent(shareToken)}`, {
     credentials: 'same-origin',
   });
@@ -160,17 +130,6 @@ export async function listPublicMedia(
   shareToken: string,
   opts: MediaQueryOptions = {},
 ): Promise<PaginatedMediaResponse> {
-  if (shareToken.startsWith('demo-')) {
-    const ev = DEMO_EVENTS[0];
-    let items: StudioMediaItem[] = structuredClone(DEMO_PHOTOS_BY_EVENT[ev.id] ?? []);
-    if (opts.type && opts.type !== 'all') items = items.filter((m) => m.media_type === opts.type);
-    if (opts.q?.trim()) {
-      const q = opts.q.trim().toLowerCase();
-      items = items.filter((m) => m.original_filename.toLowerCase().includes(q));
-    }
-    return { items, total: items.length, page: 1, limit: 40, has_more: false };
-  }
-
   const params = new URLSearchParams();
   if (opts.page) params.set('page', String(opts.page));
   if (opts.limit) params.set('limit', String(opts.limit));

@@ -11,6 +11,7 @@ import {
   readAuthCookie,
   setHttpOnlyAuthCookies,
 } from '../services/security/encryption.service.ts';
+import { PlansService } from '../services/billing/plans.service.ts';
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -166,6 +167,9 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
       { id: result.profileId, email, full_name: parsed.data.full_name.trim(), role: 'photographer' };
 
     const photographer = await ensurePhotographerRecord(appCtx, profile, parsed.data.display_name);
+    if (photographer) {
+      await new PlansService(appCtx).startTrial(photographer.id, result.profileId).catch(() => null);
+    }
 
     await writeAuditLog(appCtx, {
       actorProfileId: result.profileId,

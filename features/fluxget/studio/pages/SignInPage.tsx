@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Eye, EyeOff, FolderUp, QrCode, ScanFace, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, FolderUp, QrCode, ScanFace } from 'lucide-react';
 import { SiteFooter } from '../../site/components/SiteFooter.tsx';
 import { SiteNav } from '../../site/components/SiteNav.tsx';
 import '../../site/site.css';
@@ -111,11 +111,6 @@ export function SignInPage() {
     navigate(res.role === 'admin' ? '/admin' : '/studio');
   };
 
-  const handleDemo = () => {
-    auth.signInDemo();
-    navigate('/studio');
-  };
-
   return (
     <div className="flex min-h-screen flex-col bg-white">
       <div className="fg-site !min-h-0">
@@ -132,7 +127,7 @@ export function SignInPage() {
                   Run every album with <em>one scan.</em>
                 </h1>
                 <p className="fg-lead">
-                  Sign in or create your photographer account via Supabase Auth, or launch Demo Studio with sample events ready to try.
+                  Sign in or create your photographer account to manage event albums, Google Drive storage, and QR galleries.
                 </p>
               </div>
 
@@ -180,33 +175,8 @@ export function SignInPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {auth.authMode === 'supabase' && (
-                    <span className="fg-studio-chip">Supabase Auth</span>
-                  )}
-                  <span className="fg-studio-chip live">Demo ready</span>
+                  <span className="fg-studio-chip live">Photographer Studio</span>
                 </div>
-              </div>
-
-              <button
-                type="button"
-                className="fg-btn pri flex w-full items-center justify-center gap-2 !py-3"
-                onClick={handleDemo}
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                Open Demo Studio (1-Click)
-                <ArrowRight size={15} aria-hidden="true" />
-              </button>
-              <p className="mt-2.5 text-center text-[12.5px]" style={{ color: 'var(--muted)' }}>
-                Loads sample events and browser uploads immediately — no account needed.
-              </p>
-
-              <div
-                className="my-5 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--muted)' }}
-              >
-                <span className="h-px flex-1" style={{ background: 'var(--line)' }} />
-                or use account
-                <span className="h-px flex-1" style={{ background: 'var(--line)' }} />
               </div>
 
               {mode !== 'forgot' && (
@@ -371,7 +341,13 @@ export function SignInPage() {
                 className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-[13px]"
                 style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
               >
-                <span>Platform admin?</span>
+                <Link
+                  to="/pricing"
+                  className="font-semibold underline underline-offset-4 hover:opacity-80"
+                  style={{ color: 'var(--maroon)' }}
+                >
+                  View Plans &amp; Pricing
+                </Link>
                 <Link
                   to="/admin"
                   className="font-semibold underline underline-offset-4 hover:opacity-80"

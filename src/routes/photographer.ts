@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
+import { EntitlementError } from '../services/billing/plans.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -60,6 +61,9 @@ function parseContentRange(header: string | undefined): { start: number; end: nu
 }
 
 function handleDriveErr(c: Context, err: unknown) {
+  if (err instanceof EntitlementError) {
+    return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 503);
+  }
   if (err instanceof GoogleDriveApiError) {
     return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503 | 507);
   }

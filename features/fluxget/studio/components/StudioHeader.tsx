@@ -10,13 +10,11 @@ interface StudioHeaderProps {
 
 export function StudioHeader({ session, drive, onSignOut }: StudioHeaderProps) {
   const driveLabel =
-    session.mode === 'demo'
-      ? 'Demo Storage'
-      : drive?.mode === 'gdrive'
-        ? drive.status === 'connected'
-          ? `Drive: ${drive.email ?? 'connected'}`
-          : `Drive: ${drive.status.replace('_', ' ')}`
-        : `Local Storage: ${drive?.status ?? 'ready'}`;
+    drive?.mode === 'gdrive'
+      ? drive.status === 'connected'
+        ? `Drive: ${drive.email ?? 'connected'}`
+        : `Drive: ${drive.status.replace('_', ' ')}`
+      : `Local Storage: ${drive?.status ?? 'ready'}`;
 
   return (
     <header className="fg-nav">
@@ -25,7 +23,7 @@ export function StudioHeader({ session, drive, onSignOut }: StudioHeaderProps) {
           FLUX<b>GET</b>
         </Link>
         <span className="fg-studio-chip live">
-          {session.mode === 'demo' ? 'Demo Studio' : 'Studio'}
+          Studio
         </span>
         <span
           className={`fg-studio-chip hidden sm:inline-flex ${

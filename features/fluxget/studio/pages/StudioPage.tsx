@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Archive, CheckCircle2, MapPin, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, MapPin, RotateCcw, Trash2 } from 'lucide-react';
 import type {
   CreateEventInput,
   MediaQueryOptions,
@@ -20,6 +20,8 @@ import { EventUploadDropzone } from '../components/EventUploadDropzone.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
 import { StudioHeader } from '../components/StudioHeader.tsx';
 import { useStudioAuth } from '../hooks/useStudioAuth.ts';
+import * as billingService from '../services/billingService.ts';
+import type { EventMemberDto, StudioEntitlement } from '../services/billingService.ts';
 import * as studioService from '../services/studioService.ts';
 import '../studio.css';
 
@@ -48,6 +50,9 @@ export function StudioPage() {
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteDriveFiles, setDeleteDriveFiles] = useState(false);
+  const [entitlement, setEntitlement] = useState<StudioEntitlement | null>(null);
+  const [members, setMembers] = useState<EventMemberDto[]>([]);
+  const [memberEmail, setMemberEmail] = useState('');
 
   const timerRef = useRef<number | null>(null);
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
@@ -75,12 +80,14 @@ export function StudioPage() {
   const loadWorkspace = useCallback(
     async (verifyRemoteDrive = false) => {
       if (!auth.session) return;
-      const [d, list] = await Promise.all([
+      const [d, list, ent] = await Promise.all([
         studioService.fetchDriveStatus(auth.session, verifyRemoteDrive),
         studioService.listStudioEvents(auth.session),
+        billingService.fetchEntitlement(auth.session),
       ]);
       setDrive(d);
       setEvents(list);
+      setEntitlement(ent);
       setSelectedId((prev) => (prev && list.some((e) => e.id === prev) ? prev : (list[0]?.id ?? null)));
     },
     [auth.session],
@@ -162,20 +169,12 @@ export function StudioPage() {
           </div>
           <h1 className="!m-0 !text-[28px]">Open your Studio</h1>
           <p className="m-0 text-[15px]" style={{ color: 'var(--muted)' }}>
-            Sign in to connect Google Drive and share albums with QR, or preview Sample Events in Demo Mode.
+            Sign in to connect Google Drive, manage your events, and share QR galleries with guests.
           </p>
           <div className="grid gap-2.5 pt-2">
             <Link to="/login" className="fg-btn pri text-center !py-3">
               Sign in with email
             </Link>
-            <button
-              type="button"
-              className="fg-btn flex items-center justify-center gap-2 !py-3"
-              onClick={() => auth.signInDemo()}
-            >
-              <Sparkles size={15} aria-hidden="true" />
-              Enter Demo Studio (1-Click)
-            </button>
             <Link to="/" className="pt-1 text-[13px] font-medium underline underline-offset-4" style={{ color: 'var(--muted)' }}>
               Back to website
             </Link>
@@ -328,7 +327,6 @@ export function StudioPage() {
         )}
 
         <DriveConnectionCard
-          mode={activeSession.mode}
           drive={drive}
           onConnect={async () => {
             const url = await studioService.startGoogleDriveConnect(activeSession);
@@ -349,6 +347,49 @@ export function StudioPage() {
               : undefined
           }
         />
+
+        <section className="fg-studio-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="fg-studio-chip live">
+                {entitlement?.subscription ? `${entitlement.plan?.name ?? 'Plan'} · ${entitlement.subscription.status}` : 'No Active Plan'}
+              </span>
+              {entitlement && (
+                <span style={{ color: 'var(--muted)' }}>
+                  Events: <strong>{entitlement.usage.events_total}</strong>
+                  {entitlement.plan ? ` / ${entitlement.plan.event_limit}` : ''} · Media:{' '}
+                  <strong>{entitlement.usage.media_count}</strong>
+                  {entitlement.subscription?.current_period_end && (
+                    <> · Ends {entitlement.subscription.current_period_end.slice(0, 10)}</>
+                  )}
+                </span>
+              )}
+              {entitlement?.block_reason && (
+                <span className="font-semibold text-rose-700">{entitlement.block_reason}</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {!entitlement?.subscription && (
+                <button
+                  type="button"
+                  className="fg-btn !px-3.5 !py-1.5 !text-[12.5px]"
+                  onClick={() =>
+                    void billingService
+                      .startFreeTrial(activeSession)
+                      .then((next) => {
+                        setEntitlement(next);
+                        flash('14-day Free Trial started (1 event included)');
+                      })
+                      .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
+                  }
+                >
+                  Start Free Trial
+                </button>
+              )}
+              <Link to="/checkout" className="fg-btn pri !px-4 !py-1.5 !text-[12.5px]">
+                Upgrade / Renew via UPI
+              </Link>
+            </div>
+          </section>
 
         <div className="grid items-start gap-5 lg:grid-cols-[310px_minmax(0,1fr)]">
           <EventSidebar
@@ -580,6 +621,72 @@ export function StudioPage() {
                   await handleUpdateAlbum({ cover_file_id: fileId });
                 }}
               />
+
+                <section className="fg-studio-card grid gap-3 p-5 text-[13px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Co-Photographers (Event Access)</strong>
+                    <button
+                      type="button"
+                      className="fg-btn !px-3 !py-1 !text-[12px]"
+                      onClick={() =>
+                        void billingService
+                          .fetchEventMembers(activeSession, activeEvent.id)
+                          .then(setMembers)
+                      }
+                    >
+                      Load team ({members.length})
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="email"
+                      value={memberEmail}
+                      onChange={(e) => setMemberEmail(e.target.value)}
+                      placeholder="Add co-photographer email"
+                      className="flex-1 rounded-xl border px-3 py-1.5 text-[13px]"
+                      style={{ borderColor: 'var(--line)' }}
+                    />
+                    <button
+                      type="button"
+                      className="fg-btn pri !px-3.5 !py-1.5 !text-[12.5px]"
+                      onClick={() =>
+                        void billingService
+                          .addEventMember(activeSession, activeEvent.id, memberEmail)
+                          .then(async () => {
+                            setMemberEmail('');
+                            setMembers(await billingService.fetchEventMembers(activeSession, activeEvent.id));
+                            flash('Co-photographer added');
+                          })
+                          .catch((err) => flash(err instanceof Error ? err.message : 'Failed to add member'))
+                      }
+                    >
+                      Add
+                    </button>
+                  </div>
+                  {members.length > 0 && (
+                    <div className="grid gap-1.5">
+                      {members.map((m) => (
+                        <div key={m.id} className="flex items-center justify-between rounded-xl border px-3 py-1.5" style={{ borderColor: 'var(--line)' }}>
+                          <span>{m.display_name} ({m.email})</span>
+                          <button
+                            type="button"
+                            className="text-[12px] underline"
+                            onClick={() =>
+                              void billingService
+                                .removeEventMember(activeSession, activeEvent.id, m.photographer_id)
+                                .then(async () => {
+                                  setMembers(await billingService.fetchEventMembers(activeSession, activeEvent.id));
+                                  flash('Co-photographer removed');
+                                })
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
             </div>
           ) : (
             <div className="fg-studio-card p-10 text-center" style={{ color: 'var(--muted)' }}>

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
+import { EntitlementError } from '../services/billing/plans.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -71,6 +72,9 @@ function parseContentRange(header: string | undefined): { start: number; end: nu
 }
 
 function handleDriveError(c: Context, err: unknown) {
+  if (err instanceof EntitlementError) {
+    return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 503);
+  }
   if (err instanceof GoogleDriveApiError) {
     return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503 | 507);
   }
@@ -285,7 +289,11 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
     const albumId = c.req.param('albumId');
     const album = await appCtx.db.get<{ id: string }>(
-      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      `SELECT id FROM events e
+       WHERE e.id = $1 AND e.deleted_at IS NULL
+         AND (e.photographer_id = $2 OR EXISTS (
+           SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $2
+         ))`,
       [albumId, actor.photographerId],
     );
     if (!album) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Album not found' } }, 404);
@@ -537,6 +545,45 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     }
   });
 
+  app.post('/:albumId/media/:fileId/retry', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const res = await uploads.retryFailedAsset(actor.photographerId, c.req.param('albumId'), c.req.param('fileId'));
+    if (!res.ok) return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
+    return c.json({ ok: true, data: res.data }, res.status);
+  });
+
+  app.get('/:albumId/members', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const members = await albums.listEventMembers(actor.photographerId, c.req.param('albumId'));
+    if (!members) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Album not found or not owned by you' } }, 404);
+    return c.json({ ok: true, data: { items: members } });
+  });
+
+  app.post('/:albumId/members', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const body = (await c.req.json().catch(() => null)) as { email?: string } | null;
+    if (!body?.email || typeof body.email !== 'string') {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Photographer email is required' } }, 400);
+    }
+    try {
+      const added = await albums.addEventMember(actor.photographerId, actor.profileId, c.req.param('albumId'), body.email);
+      return c.json({ ok: true, data: { member: added } }, 201);
+    } catch (err) {
+      return handleDriveError(c, err);
+    }
+  });
+
+  app.delete('/:albumId/members/:memberId', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const removed = await albums.removeEventMember(actor.photographerId, c.req.param('albumId'), c.req.param('memberId'));
+    if (!removed) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Member not found' } }, 404);
+    return c.json({ ok: true, data: { removed: true } });
+  });
+
   // ---------------------------------------------------------------------------
   // Album QR Management (SVG, PNG, Regenerate, Revoke)
   // ---------------------------------------------------------------------------
@@ -576,7 +623,11 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const albumId = c.req.param('albumId');
     const album = await appCtx.db.get<{ id: string }>(
-      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      `SELECT id FROM events e
+       WHERE e.id = $1 AND e.deleted_at IS NULL
+         AND (e.photographer_id = $2 OR EXISTS (
+           SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $2
+         ))`,
       [albumId, actor.photographerId],
     );
     if (!album) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Album not found' } }, 404);

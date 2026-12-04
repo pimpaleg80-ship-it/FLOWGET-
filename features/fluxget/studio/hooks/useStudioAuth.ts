@@ -8,9 +8,6 @@ function readStoredSession(): StudioSession | null {
     const raw = window.localStorage.getItem(STUDIO_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StudioSession>;
-    if (parsed.mode === 'demo' && parsed.email) {
-      return { mode: 'demo', email: parsed.email, displayName: parsed.displayName ?? 'Demo Studio' };
-    }
     if (parsed.mode === 'api' && parsed.token && parsed.email) {
       return {
         mode: 'api',
@@ -58,30 +55,41 @@ interface AuthResponsePayload {
 
 export function useStudioAuth() {
   const [session, setSession] = useState<StudioSession | null>(readStoredSession);
-  const [authMode, setAuthMode] = useState<'local' | 'supabase' | null>(null);
 
   useEffect(() => {
+    if (session) return;
     let active = true;
-    fetch('/api/v1/auth/config')
+    fetch('/api/v1/auth/me', { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { ok?: boolean; data?: { auth_mode?: 'local' | 'supabase' } } | null) => {
-        if (active && json?.ok && json.data?.auth_mode) {
-          setAuthMode(json.data.auth_mode);
+      .then((json: { ok?: boolean; data?: { email: string; full_name: string; role: 'admin' | 'photographer' } } | null) => {
+        if (active && json?.ok && json.data?.email && json.data.role !== 'admin') {
+          const restored: StudioSession = {
+            mode: 'api',
+            email: json.data.email,
+            displayName: json.data.full_name || json.data.email,
+            token: 'cookie-session',
+          };
+          saveSession(restored);
+          setSession(restored);
         }
       })
       .catch(() => null);
     return () => {
       active = false;
     };
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     if (!session || session.mode !== 'api' || !session.token) return;
     let active = true;
     const validate = async () => {
       try {
+        const headers: Record<string, string> = {};
+        if (session.token !== 'cookie-session') {
+          headers.authorization = `Bearer ${session.token}`;
+        }
         const res = await fetch('/api/v1/auth/me', {
-          headers: { authorization: `Bearer ${session.token}` },
+          headers,
           credentials: 'same-origin',
         });
         if (res.ok) return;
@@ -125,7 +133,7 @@ export function useStudioAuth() {
     const profile = json.data?.profile;
     const accessToken = json.data?.access_token;
     if (!profile || !accessToken) {
-      return { ok: false, error: 'Unexpected response from auth gateway' };
+      return { ok: false, error: 'Unable to complete sign-in. Please try again.' };
     }
     if (profile.role === 'admin') {
       try {
@@ -167,7 +175,7 @@ export function useStudioAuth() {
       } catch {
         return {
           ok: false,
-          error: 'Backend server unreachable. Use Open Demo Studio above to explore.',
+          error: 'Unable to reach sign-in service. Please try again.',
         };
       }
     },
@@ -193,7 +201,7 @@ export function useStudioAuth() {
       } catch {
         return {
           ok: false,
-          error: 'Backend server unreachable. Use Open Demo Studio above to explore.',
+          error: 'Unable to reach sign-in service. Please try again.',
         };
       }
     },
@@ -216,26 +224,19 @@ export function useStudioAuth() {
       }
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Backend server unreachable.' };
+      return { ok: false, error: 'Unable to reach sign-in service. Please try again.' };
     }
-  }, []);
-
-  const signInDemo = useCallback((): StudioSession => {
-    const demo: StudioSession = {
-      mode: 'demo',
-      email: 'demo@fluxget.studio',
-      displayName: 'Demo Photographer',
-    };
-    saveSession(demo);
-    setSession(demo);
-    return demo;
   }, []);
 
   const signOut = useCallback(() => {
     if (session?.mode === 'api' && session.token) {
+      const headers: Record<string, string> = {};
+      if (session.token !== 'cookie-session') {
+        headers.authorization = `Bearer ${session.token}`;
+      }
       void fetch('/api/v1/auth/logout', {
         method: 'POST',
-        headers: { authorization: `Bearer ${session.token}` },
+        headers,
         credentials: 'same-origin',
       }).catch(() => null);
     }
@@ -245,11 +246,9 @@ export function useStudioAuth() {
 
   return {
     session,
-    authMode,
     signInWithPassword,
     signUpWithPassword,
     requestPasswordReset,
-    signInDemo,
     signOut,
   };
 }

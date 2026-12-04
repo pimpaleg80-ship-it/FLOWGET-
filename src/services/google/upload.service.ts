@@ -8,6 +8,7 @@ import {
   mediaCategoryForMime,
 } from '../../security/magic-bytes.ts';
 import { AlbumService } from '../albums/album.service.ts';
+import { EntitlementError, PlansService } from '../billing/plans.service.ts';
 import { decryptCredential, encryptCredential } from '../security/encryption.service.ts';
 import { sha256Hex } from '../security/token-hash.service.ts';
 
@@ -70,10 +71,31 @@ export class UploadService {
       };
     }
 
+    await new PlansService(this.ctx).assertCanUploadMedia(input.photographerId, input.byteSize);
+
+    if (this.ctx.storage.providerName === 'gdrive') {
+      const conn = await this.ctx.db.get<{ status: string }>(
+        `SELECT status FROM google_drive_connections WHERE photographer_id = $1`,
+        [input.photographerId],
+      );
+      if (conn && conn.status !== 'connected') {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: 'DRIVE_PAUSED_RECONNECT_REQUIRED',
+          message: 'Google Drive connection is paused or expired. Pending work is preserved; reconnect Google Drive to resume uploads.',
+        };
+      }
+    }
+
     const sha256 = input.sha256Hash ? input.sha256Hash.toLowerCase() : null;
     const [event, dupAsset, existingSession] = await Promise.all([
       this.ctx.db.get<{ id: string; name: string; status: string }>(
-        `SELECT id, name, status FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+        `SELECT id, name, status FROM events e
+         WHERE e.id = $1 AND e.deleted_at IS NULL
+           AND (e.photographer_id = $2 OR EXISTS (
+             SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $2
+           ))`,
         [input.albumId, input.photographerId],
       ),
       this.ctx.db.get<{ id: string }>(
@@ -427,5 +449,32 @@ export class UploadService {
       [new Date().toISOString(), sessionId, photographerId],
     );
     return res.changes > 0;
+  }
+
+  async retryFailedAsset(photographerId: string, albumId: string, photoId: string) {
+    const asset = await this.ctx.db.get<{ id: string; status: string; retry_count: number; media_type: string }>(
+      `SELECT id, status, retry_count, media_type FROM photo_assets
+       WHERE id = $1 AND event_id = $2 AND photographer_id = $3 AND deleted_at IS NULL`,
+      [photoId, albumId, photographerId],
+    );
+    if (!asset) {
+      return { ok: false as const, status: 404 as const, code: 'NOT_FOUND', message: 'Media asset not found' };
+    }
+    if (asset.status !== 'failed' && asset.status !== 'retry_pending' && asset.status !== 'processing') {
+      return { ok: false as const, status: 409 as const, code: 'NOT_RETRYABLE', message: `Asset is currently ${asset.status}` };
+    }
+    const now = new Date().toISOString();
+    await this.ctx.db.run(
+      `UPDATE photo_assets SET status = 'retry_pending', retry_count = retry_count + 1, last_error = NULL, updated_at = $1
+       WHERE id = $2`,
+      [now, asset.id],
+    );
+    const jobId = await enqueueJob(this.ctx.db, {
+      eventId: albumId,
+      photoAssetId: asset.id,
+      photographerId,
+      jobType: 'generate_preview',
+    });
+    return { ok: true as const, status: 202 as const, data: { photo_asset_id: asset.id, status: 'RETRY_PENDING', job_id: jobId } };
   }
 }

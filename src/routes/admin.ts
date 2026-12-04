@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { getClientIp, writeAuditLog } from '../context.ts';
 import { authenticateAdmin } from '../middleware/auth.ts';
+import { attachAdminSaasRoutes } from './admin-saas.ts';
 
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -275,6 +276,8 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
 
     return c.json({ ok: true, data: { event_id: event.id, photographer_id: target.id } });
   });
+
+  attachAdminSaasRoutes(app, appCtx);
 
   return app;
 }

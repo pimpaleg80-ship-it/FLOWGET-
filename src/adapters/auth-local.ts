@@ -28,12 +28,13 @@ export class LocalAuthProvider implements AuthProvider {
 
     const now = new Date().toISOString();
     await this.db.run(
-      `INSERT INTO profiles (id, email, full_name, role, password_hash, created_at, updated_at)
-       VALUES ($1, $2, $3, 'admin', $4, $5, $6)`,
+      `INSERT INTO profiles (id, email, full_name, role, is_superadmin, password_hash, created_at, updated_at)
+       VALUES ($1, $2, $3, 'admin', $4, $5, $6, $7)`,
       [
         crypto.randomUUID(),
         this.config.localAdminEmail,
         'Platform Admin',
+        this.db.dialect === 'postgres' ? true : 1,
         hashSecret(this.config.localAdminPassword),
         now,
         now,

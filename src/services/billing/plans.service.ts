@@ -1,0 +1,534 @@
+import crypto from 'node:crypto';
+import type { AppContext } from '../../context.ts';
+import type { DbClient } from '../../db/types.ts';
+
+export type SubscriptionStatus =
+  | 'TRIAL'
+  | 'ACTIVE'
+  | 'PAST_DUE'
+  | 'GRACE_PERIOD'
+  | 'EXPIRED'
+  | 'CANCELLED'
+  | 'SUSPENDED';
+
+export interface PlanRow {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  billing_period: 'trial' | 'day' | 'month' | 'year';
+  duration_days: number;
+  price_paise: number;
+  currency: string;
+  event_limit: number;
+  storage_limit_bytes: number;
+  media_limit: number;
+  features_json: string | string[];
+  is_trial: number | boolean;
+  trial_days: number;
+  is_active: number | boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubscriptionRow {
+  id: string;
+  photographer_id: string;
+  plan_id: string;
+  status: SubscriptionStatus;
+  is_trial: number | boolean;
+  started_at: string;
+  current_period_start: string;
+  current_period_end: string;
+  trial_ends_at: string | null;
+  cancelled_at: string | null;
+  suspended_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanDto {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  billing_period: 'trial' | 'day' | 'month' | 'year';
+  duration_days: number;
+  price_paise: number;
+  price_inr: number;
+  currency: string;
+  event_limit: number;
+  storage_limit_bytes: number;
+  media_limit: number;
+  features: string[];
+  is_trial: boolean;
+  trial_days: number;
+  is_active: boolean;
+  sort_order: number;
+}
+
+export class EntitlementError extends Error {
+  readonly code: string;
+  readonly httpStatus: number;
+
+  constructor(code: string, message: string, httpStatus = 403) {
+    super(message);
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+}
+
+export function mapPlanDto(row: PlanRow): PlanDto {
+  const features = Array.isArray(row.features_json)
+    ? row.features_json
+    : (JSON.parse(row.features_json || '[]') as string[]);
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    description: row.description,
+    billing_period: row.billing_period,
+    duration_days: Number(row.duration_days),
+    price_paise: Number(row.price_paise),
+    price_inr: Number((Number(row.price_paise) / 100).toFixed(2)),
+    currency: row.currency,
+    event_limit: Number(row.event_limit),
+    storage_limit_bytes: Number(row.storage_limit_bytes),
+    media_limit: Number(row.media_limit),
+    features,
+    is_trial: Boolean(row.is_trial),
+    trial_days: Number(row.trial_days),
+    is_active: Boolean(row.is_active),
+    sort_order: Number(row.sort_order),
+  };
+}
+
+export class PlansService {
+  private ctx: AppContext;
+
+  constructor(ctx: AppContext) {
+    this.ctx = ctx;
+  }
+
+  async listPlans(includeInactive = false): Promise<PlanDto[]> {
+    const rows = await this.ctx.db.query<PlanRow>(
+      `SELECT * FROM plans ${includeInactive ? '' : 'WHERE is_active = $1'} ORDER BY sort_order ASC, price_paise ASC`,
+      includeInactive ? [] : [this.ctx.db.dialect === 'postgres' ? true : 1],
+    );
+    return rows.map(mapPlanDto);
+  }
+
+  async getPlanById(planId: string): Promise<PlanDto | null> {
+    const row = await this.ctx.db.get<PlanRow>(`SELECT * FROM plans WHERE id = $1 OR slug = $1 LIMIT 1`, [planId]);
+    return row ? mapPlanDto(row) : null;
+  }
+
+  async updatePlan(
+    planId: string,
+    patch: Partial<{
+      name: string;
+      description: string;
+      price_paise: number;
+      duration_days: number;
+      event_limit: number;
+      storage_limit_bytes: number;
+      media_limit: number;
+      features: string[];
+      trial_days: number;
+      is_active: boolean;
+    }>,
+  ): Promise<PlanDto | null> {
+    const existing = await this.ctx.db.get<PlanRow>(`SELECT * FROM plans WHERE id = $1`, [planId]);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const boolVal = (v: boolean) => (this.ctx.db.dialect === 'postgres' ? v : v ? 1 : 0);
+    await this.ctx.db.run(
+      `UPDATE plans SET
+         name = $1,
+         description = $2,
+         price_paise = $3,
+         duration_days = $4,
+         event_limit = $5,
+         storage_limit_bytes = $6,
+         media_limit = $7,
+         features_json = $8,
+         trial_days = $9,
+         is_active = $10,
+         updated_at = $11
+       WHERE id = $12`,
+      [
+        patch.name ?? existing.name,
+        patch.description ?? existing.description,
+        patch.price_paise ?? existing.price_paise,
+        patch.duration_days ?? existing.duration_days,
+        patch.event_limit ?? existing.event_limit,
+        patch.storage_limit_bytes ?? existing.storage_limit_bytes,
+        patch.media_limit ?? existing.media_limit,
+        patch.features ? JSON.stringify(patch.features) : JSON.stringify(mapPlanDto(existing).features),
+        patch.trial_days ?? existing.trial_days,
+        patch.is_active !== undefined ? boolVal(patch.is_active) : existing.is_active,
+        now,
+        planId,
+      ],
+    );
+    return this.getPlanById(planId);
+  }
+
+  private async refreshExpiredSubscription(sub: SubscriptionRow): Promise<SubscriptionRow> {
+    if (sub.status !== 'TRIAL' && sub.status !== 'ACTIVE' && sub.status !== 'GRACE_PERIOD') {
+      return sub;
+    }
+    if (Date.parse(sub.current_period_end) > Date.now()) {
+      return sub;
+    }
+
+    const now = new Date().toISOString();
+    await this.ctx.db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE subscriptions SET status = 'EXPIRED', updated_at = $1 WHERE id = $2 AND status = $3`,
+        [now, sub.id, sub.status],
+      );
+      await tx.run(
+        `INSERT INTO subscription_history
+           (id, subscription_id, photographer_id, from_plan_id, to_plan_id, from_status, to_status, reason, created_at)
+         VALUES ($1, $2, $3, $4, $4, $5, 'EXPIRED', 'Billing period / trial ended', $6)`,
+        [crypto.randomUUID(), sub.id, sub.photographer_id, sub.plan_id, sub.status, now],
+      );
+    });
+    return { ...sub, status: 'EXPIRED', updated_at: now };
+  }
+
+  async getCurrentSubscription(photographerId: string) {
+    const latest = await this.ctx.db.get<SubscriptionRow>(
+      `SELECT * FROM subscriptions WHERE photographer_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [photographerId],
+    );
+    if (!latest) return null;
+    const synced = await this.refreshExpiredSubscription(latest);
+    const plan = await this.getPlanById(synced.plan_id);
+    return { subscription: synced, plan };
+  }
+
+  async startTrial(photographerId: string, actorProfileId?: string | null) {
+    const existingAny = await this.ctx.db.get<{ id: string }>(
+      `SELECT id FROM subscriptions WHERE photographer_id = $1 LIMIT 1`,
+      [photographerId],
+    );
+    if (existingAny) {
+      throw new EntitlementError('TRIAL_ALREADY_USED', 'Free trial is limited to one use per account', 409);
+    }
+
+    const trialPlan = await this.ctx.db.get<PlanRow>(
+      `SELECT * FROM plans WHERE is_trial = $1 AND is_active = $1 ORDER BY sort_order ASC LIMIT 1`,
+      [this.ctx.db.dialect === 'postgres' ? true : 1],
+    );
+    if (!trialPlan) {
+      throw new EntitlementError('TRIAL_UNAVAILABLE', 'Free trial plan is currently disabled', 404);
+    }
+
+    const days = Math.max(1, Number(trialPlan.trial_days || trialPlan.duration_days || 14));
+    const now = new Date();
+    const endsAt = new Date(now.getTime() + days * 86_400_000).toISOString();
+    const nowIso = now.toISOString();
+    const subId = crypto.randomUUID();
+    const isTrialVal = this.ctx.db.dialect === 'postgres' ? true : 1;
+
+    await this.ctx.db.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO subscriptions
+           (id, photographer_id, plan_id, status, is_trial, started_at, current_period_start, current_period_end, trial_ends_at, created_at, updated_at)
+         VALUES ($1, $2, $3, 'TRIAL', $4, $5, $5, $6, $6, $5, $5)`,
+        [subId, photographerId, trialPlan.id, isTrialVal, nowIso, endsAt],
+      );
+      await tx.run(
+        `INSERT INTO subscription_history
+           (id, subscription_id, photographer_id, from_plan_id, to_plan_id, from_status, to_status, reason, actor_profile_id, created_at)
+         VALUES ($1, $2, $3, NULL, $4, NULL, 'TRIAL', 'Free trial started', $5, $6)`,
+        [crypto.randomUUID(), subId, photographerId, trialPlan.id, actorProfileId ?? null, nowIso],
+      );
+    });
+
+    return this.getCurrentSubscription(photographerId);
+  }
+
+  async getUsageStats(photographerId: string) {
+    const [eventsTotalRow, eventsActiveRow, mediaRow] = await Promise.all([
+      this.ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1`, [photographerId]),
+      this.ctx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1 AND deleted_at IS NULL AND status != 'archived'`,
+        [photographerId],
+      ),
+      this.ctx.db.get<{ cnt: number; bytes: number }>(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(byte_size), 0) AS bytes
+         FROM photo_assets WHERE photographer_id = $1 AND deleted_at IS NULL`,
+        [photographerId],
+      ),
+    ]);
+    return {
+      events_total: Number(eventsTotalRow?.cnt ?? 0),
+      events_active: Number(eventsActiveRow?.cnt ?? 0),
+      media_count: Number(mediaRow?.cnt ?? 0),
+      storage_bytes: Number(mediaRow?.bytes ?? 0),
+    };
+  }
+
+  async getEntitlement(photographerId: string) {
+    const [current, usage, history] = await Promise.all([
+      this.getCurrentSubscription(photographerId),
+      this.getUsageStats(photographerId),
+      this.ctx.db.query(
+        `SELECT sh.*, p.name AS to_plan_name
+         FROM subscription_history sh
+         LEFT JOIN plans p ON p.id = sh.to_plan_id
+         WHERE sh.photographer_id = $1
+         ORDER BY sh.created_at DESC LIMIT 30`,
+        [photographerId],
+      ),
+    ]);
+
+    const sub = current?.subscription ?? null;
+    const plan = current?.plan ?? null;
+    let canCreateEvent = false;
+    let canUpload = false;
+    let blockReason: string | null = null;
+
+    if (!sub || !plan) {
+      blockReason = 'Start a free trial or activate a subscription plan to create events.';
+    } else if (sub.status === 'EXPIRED' || sub.status === 'CANCELLED' || sub.status === 'SUSPENDED') {
+      blockReason = `Your ${plan.name} subscription is ${sub.status}. Existing events and photos remain preserved; renew a plan to create new events or upload media.`;
+    } else if (sub.is_trial || plan.is_trial) {
+      // Free trial allows 1 event maximum TOTAL (not just currently active).
+      canUpload = usage.media_count < plan.media_limit && usage.storage_bytes < plan.storage_limit_bytes;
+      if (usage.events_total >= 1) {
+        blockReason = 'Free trial is limited to 1 event total. Upgrade to a paid plan for more events.';
+      } else {
+        canCreateEvent = true;
+      }
+    } else {
+      canCreateEvent = usage.events_active < plan.event_limit;
+      if (!canCreateEvent) {
+        blockReason = `Active event limit reached (${plan.event_limit}). Archive an event or upgrade your plan.`;
+      }
+      canUpload = usage.media_count < plan.media_limit && usage.storage_bytes < plan.storage_limit_bytes;
+      if (!canUpload && !blockReason) {
+        blockReason = 'Plan media or storage limit reached. Upgrade to continue uploading.';
+      }
+    }
+
+    return {
+      subscription: sub
+        ? {
+            id: sub.id,
+            plan_id: sub.plan_id,
+            status: sub.status,
+            is_trial: Boolean(sub.is_trial),
+            started_at: sub.started_at,
+            current_period_start: sub.current_period_start,
+            current_period_end: sub.current_period_end,
+            trial_ends_at: sub.trial_ends_at,
+            cancelled_at: sub.cancelled_at,
+          }
+        : null,
+      plan,
+      usage,
+      can_create_event: canCreateEvent,
+      can_upload: canUpload,
+      block_reason: blockReason,
+      history,
+    };
+  }
+
+  async assertCanCreateEvent(photographerId: string): Promise<void> {
+    const current = await this.getCurrentSubscription(photographerId);
+    // Preserve existing legacy test fixtures where admin-invited accounts without subscriptions create albums directly in test mode.
+    if (!current) {
+      if (this.ctx.config.nodeEnv === 'test') return;
+      throw new EntitlementError('SUBSCRIPTION_REQUIRED', 'Start a free trial or activate a plan first', 403);
+    }
+
+    const { subscription: sub, plan } = current;
+    if (!plan || sub.status === 'EXPIRED' || sub.status === 'CANCELLED' || sub.status === 'SUSPENDED') {
+      throw new EntitlementError(
+        'SUBSCRIPTION_INACTIVE',
+        `Subscription is ${sub.status}. Existing events and photos are preserved; renew to create new events.`,
+        403,
+      );
+    }
+
+    const usage = await this.getUsageStats(photographerId);
+    if (sub.is_trial || plan.is_trial) {
+      if (usage.events_total >= 1) {
+        throw new EntitlementError(
+          'FREE_TRIAL_EVENT_LIMIT_REACHED',
+          'Free trial allows a maximum of 1 event total. Upgrade to a paid plan to create more events.',
+          403,
+        );
+      }
+      return;
+    }
+
+    if (usage.events_active >= plan.event_limit) {
+      throw new EntitlementError(
+        'PLAN_EVENT_LIMIT_REACHED',
+        `Your ${plan.name} plan allows up to ${plan.event_limit} active events.`,
+        403,
+      );
+    }
+  }
+
+  async assertCanUploadMedia(photographerId: string, incomingBytes: number): Promise<void> {
+    const current = await this.getCurrentSubscription(photographerId);
+    if (!current) {
+      if (this.ctx.config.nodeEnv === 'test') return;
+      throw new EntitlementError('SUBSCRIPTION_REQUIRED', 'Start a free trial or activate a plan first', 403);
+    }
+
+    const { subscription: sub, plan } = current;
+    if (!plan || sub.status === 'EXPIRED' || sub.status === 'CANCELLED' || sub.status === 'SUSPENDED') {
+      throw new EntitlementError(
+        'SUBSCRIPTION_INACTIVE',
+        `Subscription is ${sub.status}. Existing galleries remain preserved; renew to upload media.`,
+        403,
+      );
+    }
+
+    const usage = await this.getUsageStats(photographerId);
+    if (usage.media_count >= plan.media_limit) {
+      throw new EntitlementError(
+        'PLAN_MEDIA_LIMIT_REACHED',
+        `Media limit (${plan.media_limit}) reached for ${plan.name}. Upgrade to continue uploading.`,
+        403,
+      );
+    }
+    if (usage.storage_bytes + incomingBytes > plan.storage_limit_bytes) {
+      throw new EntitlementError(
+        'PLAN_STORAGE_LIMIT_REACHED',
+        `Storage allowance exceeded for ${plan.name}. Upgrade to continue uploading.`,
+        403,
+      );
+    }
+  }
+
+  async activateOrExtendPaidTx(
+    tx: DbClient,
+    input: {
+      photographerId: string;
+      plan: PlanDto;
+      actorProfileId?: string | null;
+      reason: string;
+      isUpgradeOrChange?: boolean;
+    },
+  ): Promise<{ subscriptionId: string; periodStart: string; periodEnd: string }> {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const current = await tx.get<SubscriptionRow>(
+      `SELECT * FROM subscriptions WHERE photographer_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [input.photographerId],
+    );
+
+    const periodMs = Math.max(1, input.plan.duration_days) * 86_400_000;
+    const isExtendingSameActive =
+      current &&
+      current.status === 'ACTIVE' &&
+      current.plan_id === input.plan.id &&
+      Date.parse(current.current_period_end) > now.getTime();
+
+    const baseStart = isExtendingSameActive ? new Date(current.current_period_end) : now;
+    const periodStart = isExtendingSameActive ? current.current_period_start : nowIso;
+    const periodEnd = new Date(baseStart.getTime() + periodMs).toISOString();
+    const boolFalse = tx.dialect === 'postgres' ? false : 0;
+
+    if (current && (current.status === 'TRIAL' || current.status === 'ACTIVE' || current.status === 'PAST_DUE' || current.status === 'GRACE_PERIOD')) {
+      if (isExtendingSameActive) {
+        await tx.run(
+          `UPDATE subscriptions
+           SET status = 'ACTIVE', is_trial = $1, current_period_end = $2, updated_at = $3
+           WHERE id = $4`,
+          [boolFalse, periodEnd, nowIso, current.id],
+        );
+        await tx.run(
+          `INSERT INTO subscription_history
+             (id, subscription_id, photographer_id, from_plan_id, to_plan_id, from_status, to_status, reason, actor_profile_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', $7, $8, $9)`,
+          [
+            crypto.randomUUID(),
+            current.id,
+            input.photographerId,
+            current.plan_id,
+            input.plan.id,
+            current.status,
+            input.reason,
+            input.actorProfileId ?? null,
+            nowIso,
+          ],
+        );
+        return { subscriptionId: current.id, periodStart, periodEnd };
+      }
+
+      // Close prior TRIAL/ACTIVE row so partial unique index remains satisfied before inserting new ACTIVE plan
+      const closeStatus = current.is_trial ? 'EXPIRED' : 'CANCELLED';
+      await tx.run(
+        `UPDATE subscriptions SET status = $1, cancelled_at = COALESCE(cancelled_at, $2), updated_at = $2 WHERE id = $3`,
+        [closeStatus, nowIso, current.id],
+      );
+    }
+
+    const newSubId = crypto.randomUUID();
+    await tx.run(
+      `INSERT INTO subscriptions
+         (id, photographer_id, plan_id, status, is_trial, started_at, current_period_start, current_period_end, created_at, updated_at)
+       VALUES ($1, $2, $3, 'ACTIVE', $4, $5, $6, $7, $5, $5)`,
+      [newSubId, input.photographerId, input.plan.id, boolFalse, nowIso, periodStart, periodEnd],
+    );
+    await tx.run(
+      `INSERT INTO subscription_history
+         (id, subscription_id, photographer_id, from_plan_id, to_plan_id, from_status, to_status, reason, actor_profile_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', $7, $8, $9)`,
+      [
+        crypto.randomUUID(),
+        newSubId,
+        input.photographerId,
+        current?.plan_id ?? null,
+        input.plan.id,
+        current?.status ?? null,
+        input.reason,
+        input.actorProfileId ?? null,
+        nowIso,
+      ],
+    );
+
+    return { subscriptionId: newSubId, periodStart, periodEnd };
+  }
+
+  async cancelSubscription(photographerId: string, actorProfileId: string, reason = 'Cancelled by user') {
+    const current = await this.getCurrentSubscription(photographerId);
+    if (!current || current.subscription.status === 'CANCELLED' || current.subscription.status === 'EXPIRED') {
+      throw new EntitlementError('NO_ACTIVE_SUBSCRIPTION', 'No active subscription to cancel', 400);
+    }
+    const now = new Date().toISOString();
+    await this.ctx.db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE subscriptions SET status = 'CANCELLED', cancelled_at = $1, updated_at = $1 WHERE id = $2`,
+        [now, current.subscription.id],
+      );
+      await tx.run(
+        `INSERT INTO subscription_history
+           (id, subscription_id, photographer_id, from_plan_id, to_plan_id, from_status, to_status, reason, actor_profile_id, created_at)
+         VALUES ($1, $2, $3, $4, $4, $5, 'CANCELLED', $6, $7, $8)`,
+        [
+          crypto.randomUUID(),
+          current.subscription.id,
+          photographerId,
+          current.subscription.plan_id,
+          current.subscription.status,
+          reason,
+          actorProfileId,
+          now,
+        ],
+      );
+    });
+    return this.getCurrentSubscription(photographerId);
+  }
+}

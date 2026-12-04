@@ -9,6 +9,7 @@ import { HowItWorksPage } from '../features/fluxget/site/pages/HowItWorksPage.ts
 import { PrivacyPage, TermsPage } from '../features/fluxget/site/pages/LegalPage.tsx';
 import { PricingPage } from '../features/fluxget/site/pages/PricingPage.tsx';
 import { PublicAlbumPage } from '../features/fluxget/studio/pages/PublicAlbumPage.tsx';
+import { CheckoutPage } from '../features/fluxget/studio/pages/CheckoutPage.tsx';
 import { SignInPage } from '../features/fluxget/studio/pages/SignInPage.tsx';
 import { StudioPage } from '../features/fluxget/studio/pages/StudioPage.tsx';
 
@@ -77,9 +78,12 @@ export function App() {
         <Route path="/login" element={<SignInPage />} />
         <Route path="/signin" element={<Navigate to="/login" replace />} />
         <Route path="/studio" element={<StudioPage />} />
+        <Route path="/checkout" element={<CheckoutPage />} />
+        <Route path="/checkout/:paymentId" element={<CheckoutPage />} />
         <Route path="/album/:shareToken" element={<PublicAlbumPage />} />
         <Route path="/g/:shareToken" element={<PublicAlbumPage />} />
         <Route path="/admin" element={<AdminShell />} />
+        <Route path="/admin/*" element={<AdminShell />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

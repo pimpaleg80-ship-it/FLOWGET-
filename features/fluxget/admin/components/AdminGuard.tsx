@@ -21,7 +21,7 @@ export function AdminGuard({ auth, children }: AdminGuardProps) {
     );
   }
 
-  if (auth.status === 'authenticated' || auth.status === 'demo_bypass') {
+  if (auth.status === 'authenticated') {
     return <>{children}</>;
   }
 
@@ -42,7 +42,7 @@ export function AdminGuard({ auth, children }: AdminGuardProps) {
           </span>
           <div>
             <h1 className="text-[18px] font-bold">FluxGet Admin Sign-In</h1>
-            <p className="fx-f text-[12.5px]">Requires an admin account via backend auth.</p>
+            <p className="fx-f text-[12.5px]">Sign in with your administrator account.</p>
           </div>
         </div>
 
@@ -55,7 +55,7 @@ export function AdminGuard({ auth, children }: AdminGuardProps) {
               className="fx-in"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@photoai.local"
+              placeholder="admin@fluxget.in"
             />
           </label>
           <label className="grid gap-1.5">
@@ -81,12 +81,6 @@ export function AdminGuard({ auth, children }: AdminGuardProps) {
             {auth.submitting ? 'Signing in…' : 'Sign in as Admin'}
           </button>
         </form>
-
-        <div className="mt-4 border-t border-[var(--line)] pt-4">
-          <button type="button" className="fx-btn w-full" onClick={auth.enterDemoBypass}>
-            Preview UI without login (insecure guard placeholder)
-          </button>
-        </div>
       </div>
     </div>
   );

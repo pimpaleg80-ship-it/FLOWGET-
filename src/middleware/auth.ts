@@ -12,6 +12,7 @@ export interface AdminActor {
   profileId: string;
   email: string;
   role: 'admin';
+  isSuperadmin: boolean;
 }
 
 export interface PhotographerActor {
@@ -50,14 +51,36 @@ export async function authenticateAdmin(c: Context, appCtx: AppContext): Promise
     return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid or expired token' } }, 401);
   }
 
-  const profile = await appCtx.db.get<{ id: string; email: string; role: string }>(
-    `SELECT id, email, role FROM profiles WHERE id = $1`,
+  const profile = await appCtx.db.get<{
+    id: string;
+    email: string;
+    role: string;
+    is_superadmin?: number | boolean;
+  }>(
+    `SELECT id, email, role, is_superadmin FROM profiles WHERE id = $1`,
     [verified.profileId],
   );
   if (!profile || profile.role !== 'admin') {
     return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Admin privileges required' } }, 403);
   }
-  return { profileId: profile.id, email: profile.email, role: 'admin' };
+  return {
+    profileId: profile.id,
+    email: profile.email,
+    role: 'admin',
+    isSuperadmin: Boolean(profile.is_superadmin),
+  };
+}
+
+export async function authenticateSuperAdmin(c: Context, appCtx: AppContext): Promise<AdminActor | Response> {
+  const actor = await authenticateAdmin(c, appCtx);
+  if (actor instanceof Response) return actor;
+  if (!actor.isSuperadmin) {
+    return c.json(
+      { ok: false, error: { code: 'SUPERADMIN_REQUIRED', message: 'Superadmin privileges required for payment settings' } },
+      403,
+    );
+  }
+  return actor;
 }
 
 export async function authenticateActivePhotographer(

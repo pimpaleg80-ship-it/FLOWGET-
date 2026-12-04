@@ -14,11 +14,14 @@ import type { StorageProvider } from './ports/storage.ts';
 import { createAdminRoutes } from './routes/admin.ts';
 import { createAlbumRoutes } from './routes/albums.ts';
 import { createAuthRoutes } from './routes/auth.ts';
+import { createBillingRoutes } from './routes/billing.ts';
 import { createGoogleRoutes } from './routes/google.ts';
 import { createGuestRoutes } from './routes/guest.ts';
+import { createPaymentRoutes } from './routes/payments.ts';
 import { createPhotographerRoutes } from './routes/photographer.ts';
 import { createPublicAlbumRoutes } from './routes/public-albums.ts';
 import { createQrRoutes } from './routes/qr.ts';
+import { PlansService } from './services/billing/plans.service.ts';
 import { SlidingRateLimiter } from './security/rate-limit.ts';
 
 export interface CreateAppOptions {
@@ -98,6 +101,12 @@ export async function createApp(
   app.route('/api/v1/admin', createAdminRoutes(ctx));
   app.route('/api/v1/photographer', createPhotographerRoutes(ctx));
   app.route('/api/v1/guest', createGuestRoutes(ctx));
+  app.route('/api/v1/billing', createBillingRoutes(ctx));
+  app.route('/api/v1/payments', createPaymentRoutes(ctx));
+  app.get('/api/v1/plans', async (c) => {
+    const items = await new PlansService(ctx).listPlans(false);
+    return c.json({ ok: true, data: { items } });
+  });
 
   // Serve built React SPA assets + public files when dist/ exists (after vite build).
   const distDir = path.resolve('dist');

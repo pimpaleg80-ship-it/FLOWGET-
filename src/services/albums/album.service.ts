@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { AppContext } from '../../context.ts';
 import type { AlbumFolderStructure } from '../../ports/storage.ts';
+import { EntitlementError, PlansService } from '../billing/plans.service.ts';
 import { QrService } from '../qr/qr.service.ts';
 
 export interface AlbumSummaryRow {
@@ -178,6 +179,8 @@ export class AlbumService {
     input: CreateAlbumInput,
     galleryBaseUrl?: string,
   ): Promise<AlbumDto> {
+    await new PlansService(this.ctx).assertCanCreateEvent(photographerId);
+
     const albumId = crypto.randomUUID();
     const now = new Date().toISOString();
     const folders = await this.ensureFoldersForAlbum(
@@ -238,7 +241,9 @@ export class AlbumService {
        FROM events e
        LEFT JOIN photo_assets pa ON pa.event_id = e.id AND pa.deleted_at IS NULL AND pa.status != 'deleted'
        LEFT JOIN face_search_settings fs ON fs.event_id = e.id
-       WHERE e.photographer_id = $1 AND e.deleted_at IS NULL
+       WHERE (e.photographer_id = $1 OR EXISTS (
+         SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $1
+       )) AND e.deleted_at IS NULL
        GROUP BY e.id
        ORDER BY e.created_at DESC`,
       [photographerId],
@@ -262,7 +267,11 @@ export class AlbumService {
        FROM events e
        LEFT JOIN photo_assets pa ON pa.event_id = e.id AND pa.deleted_at IS NULL AND pa.status != 'deleted'
        LEFT JOIN face_search_settings fs ON fs.event_id = e.id
-       WHERE e.id = $1 AND e.photographer_id = $2 AND e.deleted_at IS NULL
+       WHERE e.id = $1 AND e.deleted_at IS NULL AND (
+         e.photographer_id = $2 OR EXISTS (
+           SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $2
+         )
+       )
        GROUP BY e.id`,
       [albumId, photographerId],
     );
@@ -400,5 +409,73 @@ export class AlbumService {
           : created.otherMediaFolderId ?? created.folderId;
     if (!target) throw new Error('DRIVE_NOT_CONNECTED');
     return target;
+  }
+
+  async listEventMembers(ownerPhotographerId: string, eventId: string) {
+    const owns = await this.ctx.db.get<{ id: string }>(
+      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [eventId, ownerPhotographerId],
+    );
+    if (!owns) return null;
+    return this.ctx.db.query<{
+      id: string;
+      photographer_id: string;
+      role: string;
+      display_name: string;
+      email: string;
+      created_at: string;
+    }>(
+      `SELECT em.id, em.photographer_id, em.role, ph.display_name, pr.email, em.created_at
+       FROM event_members em
+       JOIN photographers ph ON ph.id = em.photographer_id
+       JOIN profiles pr ON pr.id = ph.profile_id
+       WHERE em.event_id = $1
+       ORDER BY em.created_at ASC`,
+      [eventId],
+    );
+  }
+
+  async addEventMember(ownerPhotographerId: string, actorProfileId: string, eventId: string, memberEmail: string) {
+    const owns = await this.ctx.db.get<{ id: string }>(
+      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [eventId, ownerPhotographerId],
+    );
+    if (!owns) throw new EntitlementError('NOT_FOUND', 'Only event owners can manage co-photographers', 404);
+
+    const target = await this.ctx.db.get<{ id: string; status: string; display_name: string; email: string }>(
+      `SELECT ph.id, ph.status, ph.display_name, pr.email
+       FROM photographers ph
+       JOIN profiles pr ON pr.id = ph.profile_id
+       WHERE LOWER(pr.email) = LOWER($1)`,
+      [memberEmail.trim()],
+    );
+    if (!target || target.status !== 'active') {
+      throw new EntitlementError('MEMBER_NOT_FOUND', 'Active photographer account not found for that email', 404);
+    }
+    if (target.id === ownerPhotographerId) {
+      throw new EntitlementError('ALREADY_OWNER', 'You are already the owner of this event', 400);
+    }
+
+    const now = new Date().toISOString();
+    await this.ctx.db.run(
+      `INSERT INTO event_members (id, event_id, photographer_id, role, added_by, created_at)
+       VALUES ($1, $2, $3, 'co_photographer', $4, $5)
+       ON CONFLICT (event_id, photographer_id) DO NOTHING`,
+      [crypto.randomUUID(), eventId, target.id, actorProfileId, now],
+    );
+    return target;
+  }
+
+  async removeEventMember(ownerPhotographerId: string, eventId: string, memberPhotographerId: string): Promise<boolean> {
+    const owns = await this.ctx.db.get<{ id: string }>(
+      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [eventId, ownerPhotographerId],
+    );
+    if (!owns) return false;
+    const res = await this.ctx.db.run(
+      `DELETE FROM event_members WHERE event_id = $1 AND photographer_id = $2`,
+      [eventId, memberPhotographerId],
+    );
+    return res.changes > 0;
   }
 }

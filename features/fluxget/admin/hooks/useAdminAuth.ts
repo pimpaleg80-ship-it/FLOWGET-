@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 const TOKEN_KEY = 'fg-admin-jwt';
 const REFRESH_KEY = 'fg-admin-refresh';
 
-export type AuthStatus = 'checking' | 'authenticated' | 'demo_bypass' | 'unauthenticated';
+export type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated';
 
 export interface AdminAuthState {
   status: AuthStatus;
@@ -11,7 +11,6 @@ export interface AdminAuthState {
   error: string | null;
   submitting: boolean;
   login: (email: string, password: string) => Promise<void>;
-  enterDemoBypass: () => void;
   logout: () => void;
 }
 
@@ -34,6 +33,25 @@ export function useAdminAuth(): AdminAuthState {
         refresh = '';
       }
       if (!token) {
+        // Also support HTTP-only session cookie hydration
+        try {
+          const cookieRes = await fetch('/api/v1/auth/me', { credentials: 'same-origin' });
+          if (cookieRes.ok) {
+            const cookieJson = (await cookieRes.json()) as {
+              ok?: boolean;
+              data?: { profile?: { email: string; role: string } };
+            };
+            if (cookieJson.ok && cookieJson.data?.profile?.role === 'admin') {
+              if (active) {
+                setEmail(cookieJson.data.profile.email);
+                setStatus('authenticated');
+              }
+              return;
+            }
+          }
+        } catch {
+          // Ignore network errors
+        }
         if (active) setStatus('unauthenticated');
         return;
       }
@@ -41,11 +59,13 @@ export function useAdminAuth(): AdminAuthState {
       try {
         let res = await fetch('/api/v1/auth/me', {
           headers: { authorization: `Bearer ${token}` },
+          credentials: 'same-origin',
         });
         if (res.status === 401 && refresh) {
           const refRes = await fetch('/api/v1/auth/refresh', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
             body: JSON.stringify({ refresh_token: refresh }),
           });
           const refJson = (await refRes.json().catch(() => null)) as {
@@ -101,6 +121,7 @@ export function useAdminAuth(): AdminAuthState {
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ email: inputEmail, password }),
       });
       const json = (await res.json()) as {
@@ -127,26 +148,20 @@ export function useAdminAuth(): AdminAuthState {
       setEmail(json.data.profile.email);
       setStatus('authenticated');
     } catch {
-      setError('Cannot reach backend auth endpoint (/api/v1/auth/login)');
+      setError('Unable to reach sign-in service. Please try again.');
     } finally {
       setSubmitting(false);
     }
   }, []);
 
-  const enterDemoBypass = useCallback(() => {
-    setError(null);
-    setStatus('demo_bypass');
-  }, []);
-
   const logout = useCallback(() => {
     try {
       const token = window.localStorage.getItem(TOKEN_KEY);
-      if (token) {
-        void fetch('/api/v1/auth/logout', {
-          method: 'POST',
-          headers: { authorization: `Bearer ${token}` },
-        }).catch(() => null);
-      }
+      void fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+        credentials: 'same-origin',
+      }).catch(() => null);
       window.localStorage.removeItem(TOKEN_KEY);
       window.localStorage.removeItem(REFRESH_KEY);
     } catch {
@@ -156,5 +171,5 @@ export function useAdminAuth(): AdminAuthState {
     setStatus('unauthenticated');
   }, []);
 
-  return { status, email, error, submitting, login, enterDemoBypass, logout };
+  return { status, email, error, submitting, login, logout };
 }

@@ -5,7 +5,7 @@ export type EventStatus = 'draft' | 'active' | 'published' | 'archived' | 'expir
 export type MediaCategory = 'image' | 'video' | 'other';
 
 export interface StudioSession {
-  mode: 'demo' | 'api';
+  mode: 'api';
   email: string;
   displayName: string;
   token?: string;
@@ -61,7 +61,7 @@ export type StudioPhoto = StudioMediaItem;
 
 export interface StudioDriveStatus {
   configured: boolean;
-  mode: 'local' | 'gdrive' | 'demo';
+  mode: 'local' | 'gdrive';
   status: 'connected' | 'reconnect_required' | 'disconnected' | 'not_configured';
   email?: string | null;
   google_account_id?: string | null;

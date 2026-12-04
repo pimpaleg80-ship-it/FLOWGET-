@@ -147,6 +147,7 @@ export function useAdminState() {
     tab,
     snapshot,
     toastMsg,
+    showToast,
     confirmState,
     animKey,
     setConfirmState,

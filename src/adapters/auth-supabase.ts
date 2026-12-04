@@ -341,10 +341,10 @@ export class SupabaseAuthProvider implements AuthProvider {
     const created = (await res.json()) as { id: string };
     const now = new Date().toISOString();
     await this.db.run(
-      `INSERT INTO profiles (id, email, full_name, role, created_at, updated_at)
-       VALUES ($1, $2, $3, 'admin', $4, $5)
-       ON CONFLICT (id) DO UPDATE SET role = 'admin', full_name = EXCLUDED.full_name, updated_at = EXCLUDED.updated_at`,
-      [created.id, email.toLowerCase(), fullName, now, now],
+      `INSERT INTO profiles (id, email, full_name, role, is_superadmin, created_at, updated_at)
+       VALUES ($1, $2, $3, 'admin', $4, $5, $6)
+       ON CONFLICT (id) DO UPDATE SET role = 'admin', is_superadmin = $4, full_name = EXCLUDED.full_name, updated_at = EXCLUDED.updated_at`,
+      [created.id, email.toLowerCase(), fullName, this.db.dialect === 'postgres' ? true : 1, now, now],
     );
     return { profileId: created.id };
   }

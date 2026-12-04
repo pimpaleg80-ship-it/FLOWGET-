@@ -120,7 +120,10 @@ export class PlansService {
   }
 
   async getPlanById(planId: string): Promise<PlanDto | null> {
-    const row = await this.ctx.db.get<PlanRow>(`SELECT * FROM plans WHERE id = $1 OR slug = $1 LIMIT 1`, [planId]);
+    const row = await this.ctx.db.get<PlanRow>(
+      `SELECT * FROM plans WHERE CAST(id AS TEXT) = $1 OR slug = $1 LIMIT 1`,
+      [planId],
+    );
     return row ? mapPlanDto(row) : null;
   }
 

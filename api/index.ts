@@ -11,7 +11,13 @@ async function getHandler() {
   return handlerPromise;
 }
 
-export default async function vercelHandler(req: Request): Promise<Response> {
+async function vercelHandler(req: Request): Promise<Response> {
   const fn = await getHandler();
   return fn(req);
 }
+
+// Expose `.fetch` so Vercel's Node Lambda runtime dispatches Web Request/Response
+// while direct callers can still invoke `vercelHandler(req)` as a function.
+vercelHandler.fetch = vercelHandler;
+
+export default vercelHandler;

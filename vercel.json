@@ -5,7 +5,13 @@
       "root": ".",
       "framework": "vite",
       "buildCommand": "npm run build",
-      "outputDirectory": "dist",
+      "outputDirectory": "dist"
+    },
+    "api": {
+      "root": ".",
+      "framework": "hono",
+      "entrypoint": "api/index.ts",
+      "buildCommand": "node -e \"process.exit(0)\"",
       "functions": {
         "api/index.ts": {
           "includeFiles": "migrations/**",
@@ -31,15 +37,13 @@
     {
       "source": "/api/(.*)",
       "destination": {
-        "service": "app",
-        "path": "/api/index"
+        "service": "api"
       }
     },
     {
       "source": "/health",
       "destination": {
-        "service": "app",
-        "path": "/api/index"
+        "service": "api"
       }
     },
     {

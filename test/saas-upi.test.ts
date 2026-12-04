@@ -265,5 +265,39 @@ describe('FLUXGET SaaS: Free Trial, UPI Payments, Reconciliation, PDF Invoices, 
 
     const revAfterRefund = await req('GET', '/api/v1/admin/revenue', undefined, adminJwt);
     assert.equal((revAfterRefund.json.data as { collected: { net_collected_revenue_paise: number } }).collected.net_collected_revenue_paise, 0);
+
+    // Admin create plan + create user with plan + reassign plan
+    const newPlan = await req(
+      'POST',
+      '/api/v1/admin/plans',
+      {
+        slug: 'custom-vip',
+        name: 'Custom VIP',
+        billing_period: 'month',
+        duration_days: 30,
+        price_paise: 99900,
+        event_limit: 10,
+        storage_limit_bytes: 10737418240,
+        media_limit: 5000,
+      },
+      adminJwt,
+    );
+    assert.equal(newPlan.status, 201);
+    const createdUser = await req(
+      'POST',
+      '/api/v1/admin/photographers/invite',
+      {
+        email: 'admin-created@studio.test',
+        full_name: 'Admin Created Studio',
+        password: 'Password123!',
+        activate_immediately: true,
+        plan_id: 'custom-vip',
+      },
+      adminJwt,
+    );
+    assert.equal(createdUser.status, 201);
+    const createdPhId = (createdUser.json.data as { photographer_id: string }).photographer_id;
+    const reassign = await req('POST', `/api/v1/admin/customers/${createdPhId}/plan`, { plan_id: 'pro-monthly' }, adminJwt);
+    assert.equal(reassign.status, 200);
   });
 });

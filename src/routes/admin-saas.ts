@@ -37,6 +37,24 @@ const upiSettingsSchema = z.object({
   bank_terms_acknowledged: z.boolean().optional(),
 });
 
+const createPlanSchema = z.object({
+  slug: z.string().min(2).max(60).regex(/^[a-z0-9-]+$/),
+  name: z.string().min(1).max(80),
+  description: z.string().max(400).optional(),
+  billing_period: z.enum(['day', 'month', 'year']),
+  duration_days: z.number().int().min(1).max(3650),
+  price_paise: z.number().int().min(0).max(50_000_000),
+  event_limit: z.number().int().min(1).max(10_000),
+  storage_limit_bytes: z.number().int().min(1_048_576),
+  media_limit: z.number().int().min(1).max(10_000_000),
+  is_active: z.boolean().optional(),
+});
+
+const assignPlanSchema = z.object({
+  plan_id: z.string().min(1),
+  reason: z.string().max(300).optional(),
+});
+
 const updatePlanSchema = z.object({
   name: z.string().min(1).max(80).optional(),
   description: z.string().max(400).optional(),
@@ -289,6 +307,28 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     return c.json({ ok: true, data: { items: await plans.listPlans(true) } });
   });
 
+  app.post('/plans', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = createPlanSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    try {
+      const created = await plans.createPlan(parsed.data);
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.plan.create',
+        resourceType: 'plan',
+        resourceId: created.id,
+        metadata: { slug: created.slug, price_paise: created.price_paise },
+        ip: getClientIp(c),
+      });
+      return c.json({ ok: true, data: { plan: created } }, 201);
+    } catch (err) {
+      return handleErr(c, err);
+    }
+  });
+
   app.patch('/plans/:planId', async (c) => {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
@@ -372,6 +412,33 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
       ok: true,
       data: { customer, entitlement, payments: paymentHistory, invoices: invoiceList, activity },
     });
+  });
+
+  app.post('/customers/:photographerId/plan', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = assignPlanSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    try {
+      const entitlement = await plans.assignPlanToPhotographer({
+        photographerId: c.req.param('photographerId'),
+        planId: parsed.data.plan_id,
+        actorProfileId: actor.profileId,
+        reason: parsed.data.reason,
+      });
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.customer.plan.assign',
+        resourceType: 'photographer',
+        resourceId: c.req.param('photographerId'),
+        metadata: { plan_id: parsed.data.plan_id },
+        ip: getClientIp(c),
+      });
+      return c.json({ ok: true, data: { entitlement } });
+    } catch (err) {
+      return handleErr(c, err);
+    }
   });
 
   app.get('/storage', async (c) => {

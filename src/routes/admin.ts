@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { getClientIp, writeAuditLog } from '../context.ts';
 import { authenticateAdmin } from '../middleware/auth.ts';
+import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
 import { attachAdminSaasRoutes } from './admin-saas.ts';
 
 const inviteSchema = z.object({
@@ -12,6 +13,7 @@ const inviteSchema = z.object({
   display_name: z.string().min(1).max(120).optional(),
   password: z.string().min(8).max(128).optional(),
   activate_immediately: z.boolean().optional(),
+  plan_id: z.string().min(1).optional(),
 });
 
 const statusSchema = z.object({
@@ -47,11 +49,21 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: false, error: { code: 'EMAIL_EXISTS', message: 'Email already registered' } }, 409);
     }
 
-    const invited = await appCtx.auth.invitePhotographer({
-      email,
-      fullName: parsed.data.full_name,
-      password: parsed.data.password,
-    });
+    let invited: { profileId: string; temporaryPassword?: string };
+    try {
+      invited = await appCtx.auth.invitePhotographer({
+        email,
+        fullName: parsed.data.full_name,
+        password: parsed.data.password,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not create user account';
+      const isDup = /already|exists|registered/i.test(msg);
+      return c.json(
+        { ok: false, error: { code: isDup ? 'EMAIL_EXISTS' : 'USER_CREATE_FAILED', message: isDup ? 'Email already registered' : 'Could not create user account' } },
+        isDup ? 409 : 400,
+      );
+    }
 
     const photographerId = crypto.randomUUID();
     const status = parsed.data.activate_immediately ? 'active' : 'invited';
@@ -72,6 +84,22 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
         now,
       ],
     );
+
+    if (parsed.data.plan_id) {
+      try {
+        await new PlansService(appCtx).assignPlanToPhotographer({
+          photographerId,
+          planId: parsed.data.plan_id,
+          actorProfileId: actor.profileId,
+          reason: 'Initial plan assigned on account creation',
+        });
+      } catch (err) {
+        if (err instanceof EntitlementError) {
+          return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 404 | 409);
+        }
+        throw err;
+      }
+    }
 
     await writeAuditLog(appCtx, {
       actorProfileId: actor.profileId,

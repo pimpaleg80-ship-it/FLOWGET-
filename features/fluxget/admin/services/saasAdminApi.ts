@@ -84,6 +84,23 @@ export const saasAdminApi = {
     }),
   getSubscriptions: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/subscriptions'),
   getPlans: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/plans'),
+  createPlan: (body: {
+    slug: string;
+    name: string;
+    description?: string;
+    billing_period: 'day' | 'month' | 'year';
+    duration_days: number;
+    price_paise: number;
+    event_limit: number;
+    storage_limit_bytes: number;
+    media_limit: number;
+    is_active?: boolean;
+  }) =>
+    req<{ plan: Record<string, unknown> }>('/api/v1/admin/plans', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   updatePlan: (planId: string, patch: Record<string, unknown>) =>
     req(`/api/v1/admin/plans/${encodeURIComponent(planId)}`, {
       method: 'PATCH',
@@ -92,6 +109,24 @@ export const saasAdminApi = {
     }),
   getCustomers: (q = '') =>
     req<{ items: Array<Record<string, unknown>> }>(`/api/v1/admin/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  createUser: (body: {
+    email: string;
+    full_name: string;
+    password: string;
+    activate_immediately?: boolean;
+    plan_id?: string;
+  }) =>
+    req<{ photographer_id: string; email: string }>('/api/v1/admin/photographers/invite', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...body, activate_immediately: body.activate_immediately ?? true }),
+    }),
+  assignCustomerPlan: (photographerId: string, plan_id: string) =>
+    req(`/api/v1/admin/customers/${encodeURIComponent(photographerId)}/plan`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ plan_id }),
+    }),
   getCustomerDetail: (id: string) => req<Record<string, unknown>>(`/api/v1/admin/customers/${encodeURIComponent(id)}`),
   setCustomerStatus: (id: string, status: 'active' | 'suspended', reason?: string) =>
     req(`/api/v1/admin/photographers/${encodeURIComponent(id)}/status`, {

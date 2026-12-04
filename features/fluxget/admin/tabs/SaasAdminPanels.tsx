@@ -21,6 +21,20 @@ export function SaasAdminPanels({
   // Interactive form states
   const [searchQ, setSearchQ] = useState('');
   const [customerDetail, setCustomerDetail] = useState<Record<string, unknown> | null>(null);
+  const [newUserForm, setNewUserForm] = useState({ full_name: '', email: '', password: '', plan_id: '' });
+  const [assignPlanPick, setAssignPlanPick] = useState<Record<string, string>>({});
+  const [newPlanForm, setNewPlanForm] = useState({
+    name: '',
+    slug: '',
+    billing_period: 'month' as 'day' | 'month' | 'year',
+    price_inr: '499',
+    duration_days: '30',
+    event_limit: '5',
+    media_limit: '2500',
+    storage_gb: '50',
+  });
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [editPlanForm, setEditPlanForm] = useState({ price_inr: '', duration_days: '', event_limit: '', media_limit: '' });
   const [bankRefInput, setBankRefInput] = useState<Record<string, string>>({});
   const [rejectReasonInput, setRejectReasonInput] = useState<Record<string, string>>({});
   const [manualTxn, setManualTxn] = useState({ bank_reference: '', utr: '', amount_inr: '', txn_date: new Date().toISOString().slice(0, 10), narration: '' });
@@ -47,7 +61,10 @@ export function SaasAdminPanels({
     if (section === 'payment-reconciliation') return saasAdminApi.getReconciliation();
     if (section === 'subscriptions') return saasAdminApi.getSubscriptions();
     if (section === 'plans') return saasAdminApi.getPlans();
-    if (section === 'customers') return saasAdminApi.getCustomers(searchQ);
+    if (section === 'customers') {
+      const [custs, pl] = await Promise.all([saasAdminApi.getCustomers(searchQ), saasAdminApi.getPlans()]);
+      return { items: custs.items, plans: pl.items };
+    }
     if (section === 'storage') return saasAdminApi.getStorage();
     if (section === 'coupons') return saasAdminApi.getCoupons();
     if (section === 'invoices') return saasAdminApi.getInvoices();
@@ -472,8 +489,44 @@ export function SaasAdminPanels({
 
   if (section === 'customers') {
     const items = (data.items as Array<Record<string, unknown>>) ?? [];
+    const planOptions = (data.plans as Array<Record<string, unknown>>) ?? [];
+    const handleCreateUser = (e: FormEvent) => {
+      e.preventDefault();
+      void saasAdminApi
+        .createUser({
+          full_name: newUserForm.full_name.trim(),
+          email: newUserForm.email.trim(),
+          password: newUserForm.password,
+          ...(newUserForm.plan_id ? { plan_id: newUserForm.plan_id } : {}),
+        })
+        .then(() => {
+          onToast('User account created');
+          setNewUserForm({ full_name: '', email: '', password: '', plan_id: '' });
+          void load();
+        })
+        .catch((err) => onToast(err instanceof Error ? err.message : 'User creation failed'));
+    };
     return (
       <div className="grid gap-4">
+        <form onSubmit={handleCreateUser} className="fx-pane grid gap-3 p-4">
+          <h3 className="text-[15px] font-bold">Create User Account</h3>
+          <div className="grid gap-2 md:grid-cols-4">
+            <input className="fx-in" placeholder="Full / Studio name" required value={newUserForm.full_name} onChange={(e) => setNewUserForm((f) => ({ ...f, full_name: e.target.value }))} />
+            <input className="fx-in" type="email" placeholder="Email address" required value={newUserForm.email} onChange={(e) => setNewUserForm((f) => ({ ...f, email: e.target.value }))} />
+            <input className="fx-in" type="password" placeholder="Password (min 8 chars)" minLength={8} required value={newUserForm.password} onChange={(e) => setNewUserForm((f) => ({ ...f, password: e.target.value }))} />
+            <select className="fx-in" value={newUserForm.plan_id} onChange={(e) => setNewUserForm((f) => ({ ...f, plan_id: e.target.value }))}>
+              <option value="">No initial plan</option>
+              {planOptions.map((pl) => (
+                <option key={String(pl.id)} value={String(pl.id)}>
+                  {String(pl.name)} ({inrFromPaise(pl.price_paise)})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <button type="submit" className="fx-btn">Create User</button>
+          </div>
+        </form>
         <div className="fx-pane flex flex-wrap gap-2 p-3">
           <input className="fx-in flex-1" placeholder="Search customers by name or email…" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
           <button type="button" onClick={() => void load()} className="fx-btn inline-flex items-center gap-1.5">
@@ -481,27 +534,61 @@ export function SaasAdminPanels({
           </button>
         </div>
         <div className="fx-pane grid gap-2 p-4 text-[13px]">
-          {items.map((c) => (
-            <div key={String(c.id)} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
-              <div>
-                <strong>{String(c.display_name)}</strong> ({String(c.email)}) · {String(c.plan_name || 'No plan')} [{String(c.subscription_status || 'none')}] · Drive: {String(c.drive_status || 'not connected')} · Events: {String(c.event_count)} · {sizeOf(Number(c.storage_bytes || 0) / (1024 * 1024))}
+          {items.map((c) => {
+            const cid = String(c.id);
+            const selectedPlanId = assignPlanPick[cid] ?? '';
+            return (
+              <div key={cid} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
+                <div>
+                  <strong>{String(c.display_name)}</strong> ({String(c.email)}) · {String(c.plan_name || 'No plan')} [{String(c.subscription_status || 'none')}] · Drive: {String(c.drive_status || 'not connected')} · Events: {String(c.event_count)} · {sizeOf(Number(c.storage_bytes || 0) / (1024 * 1024))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    className="fx-in !py-1 !text-[12px]"
+                    value={selectedPlanId}
+                    onChange={(e) => setAssignPlanPick((p) => ({ ...p, [cid]: e.target.value }))}
+                  >
+                    <option value="">Assign plan…</option>
+                    {planOptions.map((pl) => (
+                      <option key={String(pl.id)} value={String(pl.id)}>
+                        {String(pl.name)}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedPlanId && (
+                    <button
+                      type="button"
+                      className="fx-btn fx-sm"
+                      onClick={() =>
+                        void saasAdminApi
+                          .assignCustomerPlan(cid, selectedPlanId)
+                          .then(() => {
+                            onToast('Plan assigned');
+                            setAssignPlanPick((p) => ({ ...p, [cid]: '' }));
+                            void load();
+                          })
+                          .catch((err) => onToast(err instanceof Error ? err.message : 'Plan assign failed'))
+                      }
+                    >
+                      Apply
+                    </button>
+                  )}
+                  <button type="button" className="fx-btn fx-sm" onClick={() => void saasAdminApi.getCustomerDetail(cid).then(setCustomerDetail)}>Inspect</button>
+                  <button
+                    type="button"
+                    className="fx-btn fx-sm"
+                    onClick={() =>
+                      void saasAdminApi
+                        .setCustomerStatus(cid, c.status === 'active' ? 'suspended' : 'active', 'Admin console toggle')
+                        .then(() => { onToast('Customer status updated'); void load(); })
+                    }
+                  >
+                    {c.status === 'active' ? 'Suspend' : 'Reactivate'}
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-2">
-                <button type="button" className="fx-btn fx-sm" onClick={() => void saasAdminApi.getCustomerDetail(String(c.id)).then(setCustomerDetail)}>Inspect</button>
-                <button
-                  type="button"
-                  className="fx-btn fx-sm"
-                  onClick={() =>
-                    void saasAdminApi
-                      .setCustomerStatus(String(c.id), c.status === 'active' ? 'suspended' : 'active', 'Admin console toggle')
-                      .then(() => { onToast('Customer status updated'); void load(); })
-                  }
-                >
-                  {c.status === 'active' ? 'Suspend' : 'Reactivate'}
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {customerDetail && (
           <div className="fx-pane p-4 text-[12.5px]">
@@ -518,30 +605,126 @@ export function SaasAdminPanels({
 
   if (section === 'plans') {
     const items = (data.items as Array<Record<string, unknown>>) ?? [];
+    const handleCreatePlan = (e: FormEvent) => {
+      e.preventDefault();
+      void saasAdminApi
+        .createPlan({
+          name: newPlanForm.name.trim(),
+          slug: newPlanForm.slug.trim().toLowerCase(),
+          billing_period: newPlanForm.billing_period,
+          price_paise: Math.round(Number(newPlanForm.price_inr || 0) * 100),
+          duration_days: Number(newPlanForm.duration_days || 30),
+          event_limit: Number(newPlanForm.event_limit || 1),
+          media_limit: Number(newPlanForm.media_limit || 500),
+          storage_limit_bytes: Math.round(Number(newPlanForm.storage_gb || 10) * 1024 * 1024 * 1024),
+        })
+        .then(() => {
+          onToast('Plan created');
+          setNewPlanForm({ name: '', slug: '', billing_period: 'month', price_inr: '499', duration_days: '30', event_limit: '5', media_limit: '2500', storage_gb: '50' });
+          void load();
+        })
+        .catch((err) => onToast(err instanceof Error ? err.message : 'Plan create failed'));
+    };
     return (
-      <div className="grid gap-3 md:grid-cols-2">
-        {items.map((pl) => (
-          <div key={String(pl.id)} className="fx-pane grid gap-2 p-4 text-[13px]">
-            <div className="flex justify-between font-bold">
-              <span>{String(pl.name)} ({String(pl.billing_period)})</span>
-              <span>{inrFromPaise(pl.price_paise)}</span>
-            </div>
-            <div className="fx-m text-[12px]">
-              Events: {String(pl.event_limit)} · Media: {String(pl.media_limit)} · Duration: {String(pl.duration_days)}d · {pl.is_active ? 'Active' : 'Inactive'}
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="fx-btn fx-sm"
-                onClick={() =>
-                  void saasAdminApi.updatePlan(String(pl.id), { is_active: !pl.is_active }).then(() => { onToast('Plan updated'); void load(); })
-                }
-              >
-                {pl.is_active ? 'Disable' : 'Enable'}
-              </button>
-            </div>
+      <div className="grid gap-4">
+        <form onSubmit={handleCreatePlan} className="fx-pane grid gap-3 p-4">
+          <h3 className="text-[15px] font-bold">Create Subscription Plan</h3>
+          <div className="grid gap-2 md:grid-cols-4">
+            <input className="fx-in" placeholder="Plan name (e.g. Studio Pro)" required value={newPlanForm.name} onChange={(e) => setNewPlanForm((f) => ({ ...f, name: e.target.value }))} />
+            <input className="fx-in" placeholder="Slug (e.g. studio-pro)" required value={newPlanForm.slug} onChange={(e) => setNewPlanForm((f) => ({ ...f, slug: e.target.value }))} />
+            <select className="fx-in" value={newPlanForm.billing_period} onChange={(e) => setNewPlanForm((f) => ({ ...f, billing_period: e.target.value as 'day' | 'month' | 'year' }))}>
+              <option value="day">Daily</option>
+              <option value="month">Monthly</option>
+              <option value="year">Yearly</option>
+            </select>
+            <input className="fx-in" type="number" min="0" placeholder="Price (INR)" required value={newPlanForm.price_inr} onChange={(e) => setNewPlanForm((f) => ({ ...f, price_inr: e.target.value }))} />
+            <input className="fx-in" type="number" min="1" placeholder="Duration (days)" required value={newPlanForm.duration_days} onChange={(e) => setNewPlanForm((f) => ({ ...f, duration_days: e.target.value }))} />
+            <input className="fx-in" type="number" min="1" placeholder="Event limit" required value={newPlanForm.event_limit} onChange={(e) => setNewPlanForm((f) => ({ ...f, event_limit: e.target.value }))} />
+            <input className="fx-in" type="number" min="1" placeholder="Media limit" required value={newPlanForm.media_limit} onChange={(e) => setNewPlanForm((f) => ({ ...f, media_limit: e.target.value }))} />
+            <input className="fx-in" type="number" min="1" placeholder="Storage (GB)" required value={newPlanForm.storage_gb} onChange={(e) => setNewPlanForm((f) => ({ ...f, storage_gb: e.target.value }))} />
           </div>
-        ))}
+          <div>
+            <button type="submit" className="fx-btn">Create Plan</button>
+          </div>
+        </form>
+        <div className="grid gap-3 md:grid-cols-2">
+          {items.map((pl) => {
+            const pid = String(pl.id);
+            const isEditing = editingPlanId === pid;
+            return (
+              <div key={pid} className="fx-pane grid gap-2 p-4 text-[13px]">
+                <div className="flex justify-between font-bold">
+                  <span>{String(pl.name)} ({String(pl.billing_period)})</span>
+                  <span>{inrFromPaise(pl.price_paise)}</span>
+                </div>
+                <div className="fx-m text-[12px]">
+                  Events: {String(pl.event_limit)} · Media: {String(pl.media_limit)} · Duration: {String(pl.duration_days)}d · {pl.is_active ? 'Active' : 'Inactive'}
+                </div>
+                {isEditing && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <input className="fx-in !py-1" type="number" min="0" placeholder="Price INR" value={editPlanForm.price_inr} onChange={(e) => setEditPlanForm((f) => ({ ...f, price_inr: e.target.value }))} />
+                    <input className="fx-in !py-1" type="number" min="1" placeholder="Days" value={editPlanForm.duration_days} onChange={(e) => setEditPlanForm((f) => ({ ...f, duration_days: e.target.value }))} />
+                    <input className="fx-in !py-1" type="number" min="1" placeholder="Events" value={editPlanForm.event_limit} onChange={(e) => setEditPlanForm((f) => ({ ...f, event_limit: e.target.value }))} />
+                    <input className="fx-in !py-1" type="number" min="1" placeholder="Media" value={editPlanForm.media_limit} onChange={(e) => setEditPlanForm((f) => ({ ...f, media_limit: e.target.value }))} />
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="fx-btn fx-sm"
+                    onClick={() =>
+                      void saasAdminApi.updatePlan(pid, { is_active: !pl.is_active }).then(() => { onToast('Plan updated'); void load(); })
+                    }
+                  >
+                    {pl.is_active ? 'Disable' : 'Enable'}
+                  </button>
+                  {isEditing ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fx-btn fx-sm"
+                        onClick={() =>
+                          void saasAdminApi
+                            .updatePlan(pid, {
+                              price_paise: Math.round(Number(editPlanForm.price_inr || 0) * 100),
+                              duration_days: Number(editPlanForm.duration_days || 1),
+                              event_limit: Number(editPlanForm.event_limit || 1),
+                              media_limit: Number(editPlanForm.media_limit || 1),
+                            })
+                            .then(() => {
+                              setEditingPlanId(null);
+                              onToast('Plan saved');
+                              void load();
+                            })
+                            .catch((err) => onToast(err instanceof Error ? err.message : 'Save failed'))
+                        }
+                      >
+                        Save
+                      </button>
+                      <button type="button" className="fx-btn fx-sm" onClick={() => setEditingPlanId(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fx-btn fx-sm"
+                      onClick={() => {
+                        setEditingPlanId(pid);
+                        setEditPlanForm({
+                          price_inr: String(Math.round(Number(pl.price_paise || 0) / 100)),
+                          duration_days: String(pl.duration_days || 30),
+                          event_limit: String(pl.event_limit || 1),
+                          media_limit: String(pl.media_limit || 500),
+                        });
+                      }}
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     );
   }

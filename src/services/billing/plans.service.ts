@@ -179,6 +179,76 @@ export class PlansService {
     return this.getPlanById(planId);
   }
 
+  async createPlan(input: {
+    slug: string;
+    name: string;
+    description?: string;
+    billing_period: 'day' | 'month' | 'year';
+    duration_days: number;
+    price_paise: number;
+    event_limit: number;
+    storage_limit_bytes: number;
+    media_limit: number;
+    features?: string[];
+    is_active?: boolean;
+  }): Promise<PlanDto> {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const boolVal = (v: boolean) => (this.ctx.db.dialect === 'postgres' ? v : v ? 1 : 0);
+    await this.ctx.db.run(
+      `INSERT INTO plans
+         (id, slug, name, description, billing_period, duration_days, price_paise, currency,
+          event_limit, storage_limit_bytes, media_limit, features_json, is_trial, trial_days,
+          is_active, sort_order, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'INR', $8, $9, $10, $11, $12, 0, $13, 50, $14, $14)`,
+      [
+        id,
+        input.slug.trim().toLowerCase(),
+        input.name.trim(),
+        input.description?.trim() ?? '',
+        input.billing_period,
+        input.duration_days,
+        input.price_paise,
+        input.event_limit,
+        input.storage_limit_bytes,
+        input.media_limit,
+        JSON.stringify(input.features ?? []),
+        boolVal(false),
+        boolVal(input.is_active ?? true),
+        now,
+      ],
+    );
+    const created = await this.getPlanById(id);
+    if (!created) throw new EntitlementError('PLAN_CREATE_FAILED', 'Could not create plan', 500);
+    return created;
+  }
+
+  async assignPlanToPhotographer(input: {
+    photographerId: string;
+    planId: string;
+    actorProfileId?: string | null;
+    reason?: string;
+  }) {
+    const plan = await this.getPlanById(input.planId);
+    if (!plan) {
+      throw new EntitlementError('PLAN_NOT_FOUND', 'Plan not found', 404);
+    }
+    if (plan.is_trial) {
+      await this.startTrial(input.photographerId, input.actorProfileId);
+    } else {
+      await this.ctx.db.transaction((tx) =>
+        this.activateOrExtendPaidTx(tx, {
+          photographerId: input.photographerId,
+          plan,
+          actorProfileId: input.actorProfileId,
+          reason: input.reason ?? 'Assigned by admin',
+          isUpgradeOrChange: true,
+        }),
+      );
+    }
+    return this.getEntitlement(input.photographerId);
+  }
+
   private async refreshExpiredSubscription(sub: SubscriptionRow): Promise<SubscriptionRow> {
     if (sub.status !== 'TRIAL' && sub.status !== 'ACTIVE' && sub.status !== 'GRACE_PERIOD') {
       return sub;

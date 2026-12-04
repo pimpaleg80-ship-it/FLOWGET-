@@ -80,6 +80,12 @@ describe('FLUXGET SaaS: Free Trial, UPI Payments, Reconciliation, PDF Invoices, 
       ph1Jwt,
     );
     assert.equal(ev1.status, 201);
+    const ev1Id = ((ev1.json.data as { album: { id: string } }).album).id;
+
+    // Deleting the free-tier album MUST be blocked while on Free Trial
+    const delTrial = await req('DELETE', `/api/albums/${ev1Id}`, { confirm: true }, ph1Jwt);
+    assert.equal(delTrial.status, 403);
+    assert.equal((delTrial.json.error as { code: string }).code, 'FREE_TRIAL_DELETE_BLOCKED');
 
     // Second event MUST be rejected server-side on Free Trial
     const ev2 = await req(
@@ -227,6 +233,11 @@ describe('FLUXGET SaaS: Free Trial, UPI Payments, Reconciliation, PDF Invoices, 
       ph1Jwt,
     );
     assert.equal(ev2After.status, 201);
+    const ev2AfterId = ((ev2After.json.data as { album: { id: string } }).album).id;
+
+    // After upgrading to a paid plan, deleting albums is allowed
+    const delPaid = await req('DELETE', `/api/albums/${ev2AfterId}`, { confirm: true }, ph1Jwt);
+    assert.equal(delPaid.status, 200);
 
     // Download generated PDF invoice via pdf-lib
     const pdfRes = await app.request(`/api/v1/billing/invoices/${invoiceId}/pdf`, {

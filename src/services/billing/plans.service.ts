@@ -381,6 +381,23 @@ export class PlansService {
     }
   }
 
+  async assertCanDeleteEvent(photographerId: string): Promise<void> {
+    const current = await this.getCurrentSubscription(photographerId);
+    if (!current) {
+      if (this.ctx.config.nodeEnv === 'test') return;
+      throw new EntitlementError('SUBSCRIPTION_REQUIRED', 'Start a free trial or activate a plan first', 403);
+    }
+
+    const { subscription: sub, plan } = current;
+    if (sub.is_trial || plan?.is_trial || sub.status === 'TRIAL') {
+      throw new EntitlementError(
+        'FREE_TRIAL_DELETE_BLOCKED',
+        'Free tier albums cannot be deleted. Upgrade to a paid plan to manage or create more albums.',
+        403,
+      );
+    }
+  }
+
   async assertCanUploadMedia(photographerId: string, incomingBytes: number): Promise<void> {
     const current = await this.getCurrentSubscription(photographerId);
     if (!current) {

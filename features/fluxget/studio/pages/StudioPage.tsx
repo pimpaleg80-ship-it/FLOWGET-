@@ -486,14 +486,20 @@ export function StudioPage() {
                         Archive
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
-                      onClick={() => setConfirmDeleteId(activeEvent.id)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                      Delete
-                    </button>
+                    {!entitlement?.subscription?.is_trial && !entitlement?.plan?.is_trial ? (
+                      <button
+                        type="button"
+                        className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
+                        onClick={() => setConfirmDeleteId(activeEvent.id)}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                        Delete
+                      </button>
+                    ) : (
+                      <Link to="/checkout" className="fg-btn !px-3.5 !py-2 !text-[12.5px]">
+                        Upgrade to add/delete
+                      </Link>
+                    )}
                   </div>
                 </div>
 

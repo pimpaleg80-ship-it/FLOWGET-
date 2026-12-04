@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
-import { EntitlementError } from '../services/billing/plans.service.ts';
+import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -200,6 +200,12 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   const handleDelete = async (c: Context, targetId?: string) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
+
+    try {
+      await new PlansService(appCtx).assertCanDeleteEvent(actor.photographerId);
+    } catch (err) {
+      return handleDriveError(c, err);
+    }
 
     const body = (await c.req.json().catch(() => ({}))) as {
       album_id?: string;

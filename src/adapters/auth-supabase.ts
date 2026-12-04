@@ -222,16 +222,15 @@ export class SupabaseAuthProvider implements AuthProvider {
     fullName: string;
   }): Promise<SignupResult | AuthErrorResult> {
     const email = input.email.toLowerCase();
-    const res = await fetch(`${this.config.supabaseUrl}/auth/v1/signup`, {
+    // Create via Admin API with email_confirm=true to avoid Supabase's 2/hr built-in SMTP rate limit.
+    const res = await fetch(`${this.config.supabaseUrl}/auth/v1/admin/users`, {
       method: 'POST',
-      headers: {
-        apikey: this.publicKey(),
-        'Content-Type': 'application/json',
-      },
+      headers: this.serviceHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         email,
         password: input.password,
-        data: { full_name: input.fullName },
+        email_confirm: true,
+        user_metadata: { full_name: input.fullName },
       }),
     });
 
@@ -243,6 +242,14 @@ export class SupabaseAuthProvider implements AuthProvider {
 
     if (!res.ok) {
       const msg = body.msg ?? body.error_description ?? body.message ?? 'Sign up failed';
+      if (res.status === 422 || /already|exists|registered/i.test(msg)) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'EMAIL_EXISTS',
+          message: 'Account already exists with this email',
+        };
+      }
       return {
         ok: false,
         status: res.status >= 400 && res.status < 500 ? res.status : 400,
@@ -251,14 +258,13 @@ export class SupabaseAuthProvider implements AuthProvider {
       };
     }
 
-    const user = body.user ?? { id: body.id, email: body.email, identities: body.identities };
-    // GoTrue returns an obfuscated user with empty `identities` when email confirmation is on and email already exists.
-    if (!user.id || (Array.isArray(user.identities) && user.identities.length === 0)) {
+    const userId = body.user?.id ?? body.id;
+    if (!userId) {
       return {
         ok: false,
-        status: 409,
-        code: 'EMAIL_EXISTS',
-        message: 'Account already exists with this email',
+        status: 500,
+        code: 'SIGNUP_FAILED',
+        message: 'Could not create account',
       };
     }
 
@@ -267,16 +273,17 @@ export class SupabaseAuthProvider implements AuthProvider {
       `INSERT INTO profiles (id, email, full_name, role, created_at, updated_at)
        VALUES ($1, $2, $3, 'photographer', $4, $5)
        ON CONFLICT (id) DO UPDATE SET full_name = EXCLUDED.full_name, updated_at = EXCLUDED.updated_at`,
-      [user.id, email, input.fullName, now, now],
+      [userId, email, input.fullName, now, now],
     );
 
+    const session = await this.loginWithPassword(email, input.password);
     return {
       ok: true,
-      profileId: user.id,
-      token: body.access_token ?? null,
-      refreshToken: body.refresh_token ?? null,
-      expiresIn: body.expires_in,
-      confirmationRequired: !body.access_token,
+      profileId: userId,
+      token: session?.token ?? null,
+      refreshToken: session?.refreshToken ?? null,
+      expiresIn: session?.expiresIn,
+      confirmationRequired: !session?.token,
     };
   }
 

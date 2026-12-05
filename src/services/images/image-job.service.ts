@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { previewPath, type AppContext } from '../../context.ts';
+import { isRawMime } from '../../security/magic-bytes.ts';
 import { processImageWithSharp } from './sharp-processor.service.ts';
 
 interface ClaimedJobRow {
@@ -136,6 +137,14 @@ export class ImageJobService {
       );
       if (!asset || asset.media_type !== 'image') {
         await this.markSucceeded(job.id, { skipped: 'not_an_image' });
+        return { ok: true, skipped: true, photoId };
+      }
+      if (isRawMime(asset.mime_type)) {
+        await this.ctx.db.run(`UPDATE photo_assets SET status = 'ready', updated_at = $1 WHERE id = $2`, [
+          new Date().toISOString(),
+          asset.id,
+        ]);
+        await this.markSucceeded(job.id, { skipped: 'raw_preview_unavailable' });
         return { ok: true, skipped: true, photoId };
       }
       if (

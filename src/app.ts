@@ -15,6 +15,7 @@ import { createAdminRoutes } from './routes/admin.ts';
 import { createAlbumRoutes } from './routes/albums.ts';
 import { createAuthRoutes } from './routes/auth.ts';
 import { createBillingRoutes } from './routes/billing.ts';
+import { createC2cRoutes } from './routes/c2c.ts';
 import { createCronRoutes } from './routes/cron.ts';
 import { createGoogleRoutes } from './routes/google.ts';
 import { createGuestRoutes } from './routes/guest.ts';
@@ -108,6 +109,7 @@ export async function createApp(
   app.route('/api/v1/photographer', createPhotographerRoutes(ctx));
   app.route('/api/v1/guest', createGuestRoutes(ctx));
   app.route('/api/v1/billing', createBillingRoutes(ctx));
+  app.route('/api/v1/c2c', createC2cRoutes(ctx));
   app.route('/api/v1/payments', createPaymentRoutes(ctx));
   app.get('/api/v1/plans', async (c) => {
     const items = await new PlansService(ctx).listPlans(false);

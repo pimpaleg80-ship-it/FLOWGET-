@@ -541,3 +541,69 @@ CREATE TABLE IF NOT EXISTS demo_transactions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS c2c_bridges (
+  id TEXT PRIMARY KEY,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  device_name TEXT NOT NULL DEFAULT 'Studio Bridge',
+  pairing_code_hash TEXT,
+  pairing_expires_at TEXT,
+  device_token_hash TEXT UNIQUE,
+  device_token_prefix TEXT,
+  lan_ip TEXT,
+  ftp_port INTEGER NOT NULL DEFAULT 2121,
+  passive_port_range TEXT NOT NULL DEFAULT '50000-50050',
+  status TEXT NOT NULL DEFAULT 'pending_pair' CHECK (status IN ('pending_pair', 'online', 'offline', 'revoked')),
+  last_seen_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS c2c_camera_profiles (
+  id TEXT PRIMARY KEY,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  bridge_id TEXT REFERENCES c2c_bridges(id) ON DELETE SET NULL,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  sub_event_label TEXT,
+  destination_gallery TEXT NOT NULL DEFAULT 'Main Gallery',
+  brand TEXT NOT NULL CHECK (brand IN ('Canon', 'Sony', 'Nikon', 'Fujifilm')),
+  model_id TEXT NOT NULL,
+  model_name TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  ftp_username TEXT NOT NULL UNIQUE,
+  ftp_password_hash TEXT NOT NULL,
+  ftp_port INTEGER NOT NULL DEFAULT 2121,
+  passive_port_range TEXT NOT NULL DEFAULT '50000-50050',
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'connected', 'paused', 'error', 'disconnected')),
+  last_test_status TEXT,
+  last_test_message TEXT,
+  last_connected_at TEXT,
+  last_transfer_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS c2c_transfer_jobs (
+  id TEXT PRIMARY KEY,
+  photographer_id TEXT NOT NULL REFERENCES photographers(id) ON DELETE CASCADE,
+  bridge_id TEXT REFERENCES c2c_bridges(id) ON DELETE SET NULL,
+  camera_profile_id TEXT NOT NULL REFERENCES c2c_camera_profiles(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  sub_event_label TEXT,
+  photo_asset_id TEXT REFERENCES photo_assets(id) ON DELETE SET NULL,
+  client_transfer_id TEXT NOT NULL,
+  original_filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  byte_size INTEGER NOT NULL DEFAULT 0,
+  sha256_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'receiving' CHECK (status IN ('receiving', 'received', 'processing', 'uploading', 'completed', 'failed', 'duplicate')),
+  speed_kbps INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE(camera_profile_id, client_transfer_id)
+);

@@ -5,3 +5,68 @@
 body {
   margin: 0;
 }
+
+@keyframes fgCameraFloat {
+  0%, 100% {
+    transform: translateY(0px) rotateX(1deg) rotateY(-2deg);
+  }
+  50% {
+    transform: translateY(-8px) rotateX(-1deg) rotateY(2deg);
+  }
+}
+
+@keyframes fgShutterFlash {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  30% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes fgThumbGlide {
+  0% {
+    opacity: 0;
+    transform: translate(-56px, 8px) scale(0.72);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-24px, -12px) scale(0.92);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(34px, -10px) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(62px, 6px) scale(0.75);
+  }
+}
+
+.fg-c2c-float {
+  animation: fgCameraFloat 5.5s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+
+.fg-c2c-flash {
+  animation: fgShutterFlash 0.55s ease-out forwards;
+}
+
+.fg-c2c-glide {
+  animation: fgThumbGlide 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-c2c-float,
+  .fg-c2c-flash,
+  .fg-c2c-glide {
+    animation: none !important;
+    transform: none !important;
+  }
+}

@@ -422,12 +422,12 @@ export function PublicAlbumPage() {
         </div>
       </header>
 
-      <main className="fg-wrap grid gap-5 py-7">
-        <section className="fg-studio-card grid gap-3 p-6">
+      <main className="fg-wrap grid gap-6 py-6 sm:py-8">
+        <section className="grid gap-3 border-b pb-5" style={{ borderColor: '#EEE6E9' }}>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <span className="fg-eyebrow !mb-1 capitalize">{album.event_type} album</span>
-              <h1 className="!m-0 !text-[28px]">{album.title}</h1>
+              <h1 className="!m-0 !text-[24px] sm:!text-[28px]">{album.title}</h1>
               <div className="mt-2 flex flex-wrap items-center gap-3 text-[13px]" style={{ color: 'var(--muted)' }}>
                 <span className="inline-flex items-center gap-1">
                   <Calendar size={13} aria-hidden="true" />
@@ -480,8 +480,8 @@ export function PublicAlbumPage() {
 
           {selfieFilterIds !== null && (
             <div
-              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-[13px]"
-              style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-[13px]"
+              style={{ background: '#F6F1F2', borderColor: '#EEE6E9', color: '#790D32' }}
             >
               <span>
                 Showing {displayedItems.length} candidate selfie match{displayedItems.length === 1 ? '' : 'es'}.{' '}
@@ -508,16 +508,16 @@ export function PublicAlbumPage() {
           )}
         </section>
 
-        <section className="fg-studio-card grid gap-4 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="grid gap-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               {album.downloads_enabled && displayedItems.length > 0 && (
                 <button
                   type="button"
-                  className="fg-btn flex items-center gap-1.5 !px-3 !py-1.5 !text-[12px]"
+                  className="fg-btn flex min-h-[40px] items-center gap-1.5 !px-3.5 !py-1.5 !text-[12.5px]"
                   onClick={toggleAll}
                 >
-                  {allSelected ? <CheckSquare size={13} aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
+                  {allSelected ? <CheckSquare size={14} aria-hidden="true" /> : <Square size={14} aria-hidden="true" />}
                   {allSelected ? 'Deselect all' : 'Select all'}
                 </button>
               )}
@@ -527,7 +527,7 @@ export function PublicAlbumPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-44 sm:w-52">
+              <div className="relative w-full sm:w-52">
                 <Search
                   size={14}
                   aria-hidden="true"
@@ -536,7 +536,7 @@ export function PublicAlbumPage() {
                 />
                 <input
                   aria-label="Search gallery"
-                  className="fg-studio-input !min-h-[36px] !pl-8 !py-1 text-[13px]"
+                  className="fg-studio-input !min-h-[40px] w-full !pl-8 !py-1 text-[13px]"
                   placeholder="Search filename…"
                   value={query.q ?? ''}
                   onChange={(e) => setQuery((prev) => ({ ...prev, q: e.target.value, page: 1 }))}
@@ -545,7 +545,7 @@ export function PublicAlbumPage() {
 
               <select
                 aria-label="Filter media"
-                className="fg-studio-input !w-auto !min-h-[36px] !py-1 text-[12.5px]"
+                className="fg-studio-input min-w-0 flex-1 !min-h-[40px] !py-1 text-[12.5px] sm:w-auto sm:flex-none"
                 value={query.type ?? 'all'}
                 onChange={(e) => setQuery((prev) => ({ ...prev, type: e.target.value as 'all' | 'image' | 'video', page: 1 }))}
               >
@@ -556,7 +556,7 @@ export function PublicAlbumPage() {
 
               <select
                 aria-label="Sort gallery"
-                className="fg-studio-input !w-auto !min-h-[36px] !py-1 text-[12.5px]"
+                className="fg-studio-input min-w-0 flex-1 !min-h-[40px] !py-1 text-[12.5px] sm:w-auto sm:flex-none"
                 value={query.sort ?? 'newest'}
                 onChange={(e) => setQuery((prev) => ({ ...prev, sort: e.target.value as 'newest' | 'oldest' | 'filename', page: 1 }))}
               >
@@ -585,7 +585,7 @@ export function PublicAlbumPage() {
             </div>
           ) : displayedItems.length > 0 ? (
             <>
-              <div className="columns-2 gap-3.5 space-y-3.5 sm:columns-3 lg:columns-4">
+              <div className="columns-2 gap-2.5 space-y-2.5 sm:columns-3 md:columns-4 xl:columns-5">
                 {displayedItems.map((item, idx) => {
                   const isVideo = item.media_type === 'video' || item.mime_type.startsWith('video/');
                   const isSelected = selectedIds.has(item.id);
@@ -639,7 +639,7 @@ export function PublicAlbumPage() {
                               e.stopPropagation();
                               toggleSelect(item.id);
                             }}
-                            className="absolute left-2 top-2 !grid h-7 w-7 place-items-center !rounded-full !border !p-0 shadow-sm"
+                            className="absolute left-2 top-2 !grid h-9 w-9 place-items-center !rounded-full !border !p-0 shadow-sm sm:h-8 sm:w-8"
                             style={{
                               background: isSelected ? 'var(--maroon)' : 'rgba(255,255,255,0.9)',
                               borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
@@ -660,7 +660,7 @@ export function PublicAlbumPage() {
                             href={item.download_url}
                             download={item.original_filename}
                             aria-label={`Download ${item.original_filename}`}
-                            className="grid h-7 w-7 shrink-0 place-items-center rounded-full hover:bg-[var(--blush)]"
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-[var(--blush)] sm:h-8 sm:w-8"
                             style={{ color: 'var(--maroon)' }}
                           >
                             <Download size={13} aria-hidden="true" />

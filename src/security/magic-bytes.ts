@@ -1,3 +1,13 @@
+export const ALLOWED_RAW_MIMES = new Set([
+  'image/x-canon-cr2',
+  'image/x-canon-cr3',
+  'image/x-nikon-nef',
+  'image/x-nikon-nrw',
+  'image/x-sony-arw',
+  'image/x-fuji-raf',
+  'image/x-adobe-dng',
+]);
+
 export const ALLOWED_IMAGE_MIMES = new Set([
   'image/jpeg',
   'image/png',
@@ -5,7 +15,12 @@ export const ALLOWED_IMAGE_MIMES = new Set([
   'image/heic',
   'image/heif',
   'image/gif',
+  ...ALLOWED_RAW_MIMES,
 ]);
+
+export function isRawMime(mime: string): boolean {
+  return ALLOWED_RAW_MIMES.has(mime.toLowerCase());
+}
 
 export const ALLOWED_VIDEO_MIMES = new Set([
   'video/mp4',
@@ -81,9 +96,21 @@ export function detectMediaMime(buf: Buffer): string | null {
   if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
     return 'video/webm';
   }
-  // ISO BMFF container (HEIC / HEIF / MOV / MP4): ....ftyp<brand>
+  // Fujifilm RAF: FUJIFILMCCD-RAW
+  if (buf.length >= 15 && buf.subarray(0, 15).toString('ascii') === 'FUJIFILMCCD-RAW') {
+    return 'image/x-fuji-raf';
+  }
+  // TIFF-based RAWs (CR2, NEF, NRW, ARW, DNG): II*\0 or MM\0*
+  if (
+    (buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+    (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)
+  ) {
+    return 'image/tiff';
+  }
+  // ISO BMFF container (HEIC / HEIF / CR3 / MOV / MP4): ....ftyp<brand>
   if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
     const brand = buf.subarray(8, 12).toString('ascii');
+    if (brand === 'crx ') return 'image/x-canon-cr3';
     if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx') return 'image/heic';
     if (brand === 'mif1' || brand === 'msf1') return 'image/heif';
     if (brand === 'qt  ') return 'video/quicktime';
@@ -97,6 +124,17 @@ export function isMatchingDeclaredMime(declared: string, detected: string | null
   const dec = declared.toLowerCase();
   if (dec === detected) return true;
   if (dec === 'image/jpg' && detected === 'image/jpeg') return true;
+  // TIFF-based camera RAW formats (CR2, NEF, NRW, ARW, DNG) share the TIFF container header.
+  if (
+    detected === 'image/tiff' &&
+    (dec === 'image/x-canon-cr2' ||
+      dec === 'image/x-nikon-nef' ||
+      dec === 'image/x-nikon-nrw' ||
+      dec === 'image/x-sony-arw' ||
+      dec === 'image/x-adobe-dng')
+  ) {
+    return true;
+  }
   // Cameras/browsers often tag HEIF and HEIC interchangeably.
   if ((dec === 'image/heic' || dec === 'image/heif') && (detected === 'image/heic' || detected === 'image/heif')) {
     return true;

@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
+import { authenticateBridgeForAlbum } from '../services/c2c/c2c.service.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
 import { EventCleanupService } from '../services/albums/event-cleanup.service.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
@@ -86,6 +87,17 @@ function handleDriveError(c: Context, err: unknown) {
     return c.json({ ok: false, error: { code: err.code, message: err.message } }, err.httpStatus as 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503 | 507);
   }
   throw err;
+}
+
+async function authenticateAlbumUploader(
+  c: Context,
+  appCtx: AppContext,
+  albumId: string,
+): Promise<{ photographerId: string } | Response> {
+  if (c.req.header('x-c2c-bridge-token')) {
+    return authenticateBridgeForAlbum(c, appCtx, albumId);
+  }
+  return authenticateActivePhotographer(c, appCtx);
 }
 
 export function createAlbumRoutes(appCtx: AppContext): Hono {
@@ -452,10 +464,9 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   // Uploads: Direct Multipart (small files) + Resumable Multi-Chunk (large files)
   // ---------------------------------------------------------------------------
   app.post('/:albumId/upload', async (c) => {
-    const actor = await authenticateActivePhotographer(c, appCtx);
-    if (actor instanceof Response) return actor;
-
     const albumId = c.req.param('albumId') ?? '';
+    const actor = await authenticateAlbumUploader(c, appCtx, albumId);
+    if (actor instanceof Response) return actor;
     const contentType = c.req.header('content-type') ?? '';
 
     if (contentType.includes('multipart/form-data')) {
@@ -550,7 +561,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   });
 
   app.put('/:albumId/uploads/:sessionId/chunk', async (c) => {
-    const actor = await authenticateActivePhotographer(c, appCtx);
+    const actor = await authenticateAlbumUploader(c, appCtx, c.req.param('albumId') ?? '');
     if (actor instanceof Response) return actor;
     const body = Buffer.from(await c.req.arrayBuffer());
     if (body.length === 0) {
@@ -586,7 +597,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   });
 
   app.post('/:albumId/uploads/:sessionId/complete', async (c) => {
-    const actor = await authenticateActivePhotographer(c, appCtx);
+    const actor = await authenticateAlbumUploader(c, appCtx, c.req.param('albumId') ?? '');
     if (actor instanceof Response) return actor;
     try {
       const res = await uploads.completeSession(actor.photographerId, c.req.param('sessionId'));

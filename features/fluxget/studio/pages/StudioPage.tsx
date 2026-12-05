@@ -322,12 +322,12 @@ export function StudioPage() {
         }}
       />
 
-      <main className="fg-wrap grid gap-5 py-7">
+      <main className="fg-wrap grid gap-6 py-7">
         {notice && (
           <div
             role="status"
-            className="rounded-2xl px-4 py-2.5 text-[13.5px] font-semibold"
-            style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}
+            className="rounded-xl px-4 py-2.5 text-[13.5px] font-semibold text-white"
+            style={{ background: 'var(--maroon)' }}
           >
             {notice}
           </div>
@@ -355,50 +355,61 @@ export function StudioPage() {
           }
         />
 
-        <section className="fg-studio-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[13px]">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="fg-studio-chip live">
-                {entitlement?.subscription ? `${entitlement.plan?.name ?? 'Plan'} · ${entitlement.subscription.status}` : 'No Active Plan'}
+        <section
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-[13px]"
+          style={{ background: 'var(--bg-2)' }}
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
+              style={{
+                background: entitlement?.subscription ? 'var(--success-bg)' : 'var(--surface)',
+                color: entitlement?.subscription ? 'var(--success)' : 'var(--text)',
+              }}
+            >
+              {entitlement?.subscription
+                ? `${entitlement.plan?.name ?? 'Plan'} · ${entitlement.subscription.status}`
+                : 'No Active Plan'}
+            </span>
+            {entitlement && (
+              <span style={{ color: 'var(--muted)' }}>
+                Events: <strong style={{ color: 'var(--text)' }}>{entitlement.usage.events_total}</strong>
+                {entitlement.plan ? ` / ${entitlement.plan.event_limit}` : ''} · Media:{' '}
+                <strong style={{ color: 'var(--text)' }}>{entitlement.usage.media_count}</strong>
+                {entitlement.subscription?.current_period_end && (
+                  <> · Ends {entitlement.subscription.current_period_end.slice(0, 10)}</>
+                )}
               </span>
-              {entitlement && (
-                <span style={{ color: 'var(--muted)' }}>
-                  Events: <strong>{entitlement.usage.events_total}</strong>
-                  {entitlement.plan ? ` / ${entitlement.plan.event_limit}` : ''} · Media:{' '}
-                  <strong>{entitlement.usage.media_count}</strong>
-                  {entitlement.subscription?.current_period_end && (
-                    <> · Ends {entitlement.subscription.current_period_end.slice(0, 10)}</>
-                  )}
-                </span>
-              )}
-              {entitlement?.block_reason && (
-                <span className="font-semibold text-rose-700">{entitlement.block_reason}</span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {!entitlement?.subscription && (
-                <button
-                  type="button"
-                  className="fg-btn !px-3.5 !py-1.5 !text-[12.5px]"
-                  onClick={() =>
-                    void billingService
-                      .startFreeTrial(activeSession)
-                      .then((next) => {
-                        setEntitlement(next);
-                        flash('14-day Free Trial started (1 event included)');
-                      })
-                      .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
-                  }
-                >
-                  Start Free Trial
-                </button>
-              )}
-              <Link to="/checkout" className="fg-btn pri !px-4 !py-1.5 !text-[12.5px]">
-                Upgrade / Renew via UPI
-              </Link>
-            </div>
-          </section>
+            )}
+            {entitlement?.block_reason && (
+              <span className="font-semibold text-rose-700">{entitlement.block_reason}</span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!entitlement?.subscription && (
+              <button
+                type="button"
+                className="fg-btn !bg-white !px-3.5 !py-1.5 !text-[12.5px]"
+                onClick={() =>
+                  void billingService
+                    .startFreeTrial(activeSession)
+                    .then((next) => {
+                      setEntitlement(next);
+                      flash('14-day Free Trial started (1 event included)');
+                    })
+                    .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
+                }
+              >
+                Start Free Trial
+              </button>
+            )}
+            <Link to="/checkout" className="fg-btn pri !px-4 !py-1.5 !text-[12.5px]">
+              Upgrade / Renew via UPI
+            </Link>
+          </div>
+        </section>
 
-        <div className="grid items-start gap-5 lg:grid-cols-[310px_minmax(0,1fr)]">
+        <div className="grid items-start gap-7 lg:grid-cols-[290px_minmax(0,1fr)]">
           <EventSidebar
             events={events}
             selectedId={selectedId}
@@ -416,13 +427,26 @@ export function StudioPage() {
           />
 
           {activeEvent ? (
-            <div className="grid gap-5">
-              <section className="fg-studio-card grid gap-4 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="grid gap-6">
+              <section className="grid gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="!m-0 !text-[24px]">{activeEvent.name}</h1>
-                      <span className={`fg-studio-chip ${isLive ? 'live' : ''}`}>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h1 className="!m-0 !text-[28px] !font-bold sm:!text-[32px]" style={{ color: 'var(--text)' }}>
+                        {activeEvent.name}
+                      </h1>
+                      <span
+                        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-semibold capitalize"
+                        style={{
+                          background: isLive ? 'var(--success-bg)' : 'var(--surface)',
+                          color: isLive ? 'var(--success)' : 'var(--muted)',
+                        }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ background: isLive ? 'var(--success)' : 'var(--muted)' }}
+                          aria-hidden="true"
+                        />
                         {activeEvent.status === 'published' ? 'active' : activeEvent.status}
                       </span>
                     </div>
@@ -586,17 +610,29 @@ export function StudioPage() {
                 )}
 
                 <div
-                  className="flex flex-wrap items-center gap-2 border-t pt-3 text-[12.5px]"
+                  className="flex flex-wrap items-center gap-4 border-t pt-3.5 text-[13px]"
                   style={{ borderColor: 'var(--line)' }}
                 >
-                  {stepsDone.map((s) => (
-                    <span key={s.label} className={`fg-studio-chip ${s.done ? 'live' : ''}`}>
-                      {s.done ? '✓ ' : ''}
+                  {stepsDone.map((s, idx) => (
+                    <span
+                      key={s.label}
+                      className="inline-flex items-center gap-1.5 font-medium"
+                      style={{ color: s.done ? 'var(--success)' : 'var(--muted)' }}
+                    >
+                      <span
+                        className="grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold"
+                        style={{
+                          background: s.done ? 'var(--success-bg)' : 'var(--surface)',
+                          color: s.done ? 'var(--success)' : 'var(--muted)',
+                        }}
+                      >
+                        {s.done ? '✓' : idx + 1}
+                      </span>
                       {s.label}
                     </span>
                   ))}
                   {activeEvent.drive_folder_id && (
-                    <span className="ml-auto text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                    <span className="ml-auto text-[12px]" style={{ color: 'var(--muted)' }}>
                       Drive folder linked
                     </span>
                   )}

@@ -298,7 +298,7 @@ export function CheckoutPage() {
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="!text-[19px]">2. Scan QR & Submit UTR</h2>
                   {payment && (
-                    <span className="rounded-full px-3 py-1 text-[11.5px] font-bold" style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}>
+                    <span className="rounded-full px-3 py-1 text-[11.5px] font-bold" style={{ background: '#F6F1F2', color: '#790D32' }}>
                       {payment.status}
                     </span>
                   )}

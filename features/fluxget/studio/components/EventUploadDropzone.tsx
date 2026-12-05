@@ -43,19 +43,23 @@ export function EventUploadDropzone({
   };
 
   return (
-    <section className="fg-studio-card grid gap-3.5 p-5">
-      <div className="flex items-start justify-between gap-2">
+    <section className="grid gap-3.5 border-t pt-6" style={{ borderColor: 'var(--line)' }}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h3 className="!m-0 text-[17px] font-bold">1. Upload Photos &amp; Videos to Drive</h3>
-          <p className="mt-0.5 mb-0 text-[13px]" style={{ color: 'var(--muted)' }}>
-            Streams original photos &amp; videos directly into <code>FLUXGET/Albums/…</code> with automatic duplicate checks.
+          <h3 className="!m-0 text-[20px] font-semibold" style={{ color: 'var(--text)' }}>
+            Upload Photos &amp; Videos
+          </h3>
+          <p className="mt-0.5 mb-0 text-[13.5px]" style={{ color: 'var(--muted)' }}>
+            Destination: <code>FLUXGET/Albums/…</code> · Automatic SHA-256 duplicate protection
           </p>
         </div>
-        <Upload size={17} style={{ color: 'var(--maroon)' }} aria-hidden="true" />
+        <span className="text-[12px]" style={{ color: 'var(--muted)' }}>
+          Images up to 100 MB · Videos up to 500 MB
+        </span>
       </div>
 
       <div
-        className={`fg-dropzone grid place-items-center gap-2 p-6 text-center ${dragging ? 'active' : ''}`}
+        className={`fg-dropzone flex flex-col items-center justify-between gap-4 px-5 py-6 text-center sm:flex-row sm:text-left ${dragging ? 'active' : ''}`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -63,12 +67,18 @@ export function EventUploadDropzone({
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
-        <FolderUp size={26} style={{ color: 'var(--maroon)' }} aria-hidden="true" />
-        <div className="text-[14px] font-semibold" style={{ color: 'var(--maroon)' }}>
-          Drag photos or videos here, or browse from device
-        </div>
-        <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
-          Images (JPEG, PNG, WebP, HEIC up to 100 MB) · Videos (MP4, MOV, WebM up to 500 MB)
+        <div className="flex flex-col items-center gap-3 sm:flex-row">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white" style={{ color: 'var(--maroon)' }}>
+            <FolderUp size={20} aria-hidden="true" />
+          </span>
+          <div>
+            <div className="text-[14.5px] font-semibold" style={{ color: 'var(--text)' }}>
+              Drop photos or videos here to upload
+            </div>
+            <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
+              JPEG, PNG, WebP, HEIC, MP4, MOV, WebM
+            </div>
+          </div>
         </div>
         <input
           ref={inputRef}
@@ -84,10 +94,11 @@ export function EventUploadDropzone({
         />
         <button
           type="button"
-          className="fg-btn pri mt-1 !px-5 !py-2 !text-[13px]"
+          className="fg-btn pri shrink-0 !px-4 !py-2 !text-[13.5px]"
           onClick={() => inputRef.current?.click()}
         >
-          Select media files
+          <Upload size={14} aria-hidden="true" />
+          Browse files
         </button>
       </div>
 

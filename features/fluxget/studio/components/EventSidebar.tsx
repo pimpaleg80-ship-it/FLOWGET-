@@ -84,12 +84,19 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
   };
 
   return (
-    <aside className="fg-studio-card flex flex-col gap-3.5 p-4">
+    <aside className="flex flex-col gap-3.5 lg:border-r lg:pr-5" style={{ borderColor: 'var(--line)' }}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="!m-0 text-[16px] font-bold">Albums ({events.length})</h2>
+        <div className="flex items-baseline gap-2">
+          <h2 className="!m-0 text-[16px] font-bold" style={{ color: 'var(--text)' }}>
+            Albums
+          </h2>
+          <span className="text-[12.5px] font-medium" style={{ color: 'var(--muted)' }}>
+            {events.length}
+          </span>
+        </div>
         <button
           type="button"
-          className="fg-btn pri flex items-center gap-1.5 !px-3.5 !py-2 !text-[12.5px]"
+          className="fg-btn pri !px-3 !py-1.5 !text-[12.5px]"
           onClick={() => {
             setError(null);
             setCreating((v) => !v);
@@ -102,8 +109,8 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
 
       {creating && (
         <form
-          className="grid gap-2.5 rounded-2xl border p-3"
-          style={{ borderColor: 'var(--line)', background: 'var(--blush)' }}
+          className="grid gap-2.5 rounded-xl p-3.5"
+          style={{ background: 'var(--bg-2)' }}
           onSubmit={(e) => void handleSubmit(e)}
         >
           <label className="grid gap-1 text-[12px] font-semibold">
@@ -272,7 +279,34 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
         </div>
       )}
 
-      <ul className="m-0 grid list-none gap-2 p-0">
+      {/* Mobile horizontal album strip */}
+      {visibleEvents.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1 lg:hidden" role="listbox" aria-label="Select album">
+          {visibleEvents.map((ev) => {
+            const active = ev.id === selectedId;
+            return (
+              <button
+                key={`mob-${ev.id}`}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelect(ev.id)}
+                className="shrink-0 !rounded-xl !px-3.5 !py-2 text-left transition-colors"
+                style={{
+                  background: active ? 'rgba(121, 13, 50, 0.08)' : 'var(--bg-2)',
+                  color: active ? 'var(--maroon)' : 'var(--text)',
+                }}
+              >
+                <div className="text-[13px] font-semibold">{ev.name}</div>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {ev.event_date} · {ev.image_count + ev.video_count} items
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <ul className="m-0 hidden list-none gap-1 p-0 lg:grid">
         {visibleEvents.map((ev) => {
           const active = ev.id === selectedId;
           const Icon = MODE_ICON[ev.access_mode];
@@ -283,33 +317,44 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
                 type="button"
                 aria-pressed={active}
                 onClick={() => onSelect(ev.id)}
-                className="!grid w-full !items-stretch !justify-stretch gap-1.5 !rounded-2xl !p-3 text-left transition-colors"
+                className="relative !grid w-full !items-stretch !justify-stretch gap-1 !rounded-xl !border-0 !px-3.5 !py-2.5 text-left transition-colors"
                 style={{
-                  background: active ? 'var(--blush)' : '#ffffff',
-                  borderColor: active ? 'var(--maroon)' : 'var(--line)',
-                  borderWidth: active ? '2px' : '1.5px',
-                  transform: 'none',
+                  background: active ? 'rgba(121, 13, 50, 0.06)' : 'transparent',
                 }}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 bottom-2 left-0 w-[3px] rounded-full"
+                    style={{ background: 'var(--maroon)' }}
+                  />
+                )}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[14px] font-bold" style={{ color: 'var(--maroon)' }}>
+                  <span
+                    className={`truncate text-[14px] ${active ? 'font-bold' : 'font-semibold'}`}
+                    style={{ color: active ? 'var(--maroon)' : 'var(--text)' }}
+                  >
                     {ev.name}
                   </span>
-                  <span className={`fg-studio-chip !py-0.5 !text-[11px] ${isLive ? 'live' : ''}`}>
+                  <span
+                    className="shrink-0 text-[11px] font-medium capitalize"
+                    style={{ color: isLive ? 'var(--success)' : 'var(--muted)' }}
+                  >
                     {ev.status === 'published' ? 'active' : ev.status}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5 text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                <div className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: 'var(--muted)' }}>
                   <span className="inline-flex items-center gap-1">
                     <Calendar size={11} aria-hidden="true" />
                     {ev.event_date}
                   </span>
+                  <span className="capitalize">{ev.event_type}</span>
                   <span className="inline-flex items-center gap-1">
                     <Icon size={11} aria-hidden="true" />
                     {ev.access_mode}
                   </span>
-                  <span className="ml-auto font-semibold">
-                    {ev.image_count}P · {ev.video_count}V ({sizeOf((ev.total_bytes || 0) / (1024 * 1024))})
+                  <span className="ml-auto font-medium">
+                    {ev.image_count}P · {ev.video_count}V · {sizeOf((ev.total_bytes || 0) / (1024 * 1024))}
                   </span>
                 </div>
               </button>

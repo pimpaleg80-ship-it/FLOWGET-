@@ -10,6 +10,8 @@ import { PrivacyPage, TermsPage } from '../features/fluxget/site/pages/LegalPage
 import { PricingPage } from '../features/fluxget/site/pages/PricingPage.tsx';
 import { PublicAlbumPage } from '../features/fluxget/studio/pages/PublicAlbumPage.tsx';
 import { CheckoutPage } from '../features/fluxget/studio/pages/CheckoutPage.tsx';
+import { CameraToCloudPage } from '../features/fluxget/camera-to-cloud/pages/CameraToCloudPage.tsx';
+import { StudioCamerasPage } from '../features/fluxget/camera-to-cloud/pages/StudioCamerasPage.tsx';
 import { SignInPage } from '../features/fluxget/studio/pages/SignInPage.tsx';
 import { StudioPage } from '../features/fluxget/studio/pages/StudioPage.tsx';
 
@@ -41,6 +43,10 @@ function RouteSync() {
 
     if (pathname.startsWith('/admin')) {
       document.title = 'FluxGet Admin';
+    } else if (pathname.startsWith('/studio/cameras')) {
+      document.title = 'Camera Setup – FLUXGET Studio';
+    } else if (pathname.startsWith('/camera-to-cloud')) {
+      document.title = 'Camera-to-Cloud – FLUXGET';
     } else if (pathname.startsWith('/studio')) {
       document.title = 'Studio – FLUXGET';
     } else if (pathname.startsWith('/album') || pathname.startsWith('/g/')) {
@@ -78,6 +84,8 @@ export function App() {
         <Route path="/login" element={<SignInPage />} />
         <Route path="/signin" element={<Navigate to="/login" replace />} />
         <Route path="/studio" element={<StudioPage />} />
+        <Route path="/studio/cameras" element={<StudioCamerasPage />} />
+        <Route path="/camera-to-cloud" element={<CameraToCloudPage />} />
         <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/checkout/:paymentId" element={<CheckoutPage />} />
         <Route path="/album/:shareToken" element={<PublicAlbumPage />} />

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { SiteNav } from '../../site/components/SiteNav.tsx';
 import '../../site/site.css';
@@ -11,6 +11,9 @@ type AuthPanelMode = 'signin' | 'signup' | 'forgot';
 export function SignInPage() {
   const auth = useStudioAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const rawNext = new URLSearchParams(location.search).get('next');
+  const safeNext = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null;
 
   const [mode, setMode] = useState<AuthPanelMode>('signin');
   const [fullName, setFullName] = useState('');
@@ -71,7 +74,7 @@ export function SignInPage() {
         setInfo('Account created! Check your email to confirm your address, then sign in.');
         return;
       }
-      navigate('/studio');
+      navigate(safeNext ?? '/studio');
       return;
     }
 
@@ -86,7 +89,7 @@ export function SignInPage() {
       setError(res.error ?? 'Sign in failed');
       return;
     }
-    navigate(res.role === 'admin' ? '/admin' : '/studio');
+    navigate(res.role === 'admin' ? '/admin' : (safeNext ?? '/studio'));
   };
 
   return (
@@ -202,7 +205,7 @@ export function SignInPage() {
                   <p
                     role="status"
                     className="m-0 rounded-xl px-3 py-2 text-[13px] font-semibold"
-                    style={{ background: 'var(--yellow)', color: 'var(--maroon-d)' }}
+                    style={{ background: '#F6F1F2', color: '#790D32' }}
                   >
                     {info}
                   </p>

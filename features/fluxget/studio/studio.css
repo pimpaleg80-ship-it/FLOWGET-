@@ -1,15 +1,17 @@
-/* Scoped styles for FLUXGET Sign-In & Studio (.fg-studio) matching the landing theme */
+/* Scoped styles for FLUXGET Sign-In & Studio (.fg-studio) — Bezel-less, zero-yellow, burgundy & neutral palette */
 .fg-studio {
   --bg: #ffffff;
+  --bg-2: #faf8f8;
   --panel: #ffffff;
-  --blush: #fff0f6;
-  --maroon: #7a0c2e;
-  --maroon-d: #4a061b;
-  --pink: #ff5c9d;
-  --yellow: #ffd814;
-  --text: #3d0a1a;
-  --muted: #6f4a56;
-  --line: #f3d9e3;
+  --blush: #f6f1f2;
+  --surface: #f6f1f2;
+  --maroon: #790d32;
+  --maroon-d: #570a25;
+  --text: #241b1e;
+  --muted: #82777c;
+  --line: #eee6e9;
+  --success: #1f7a4c;
+  --success-bg: #ecf7f1;
   --display: Inter, system-ui, sans-serif;
   color-scheme: light;
   position: relative;
@@ -27,7 +29,7 @@
 }
 
 .fg-studio :focus-visible {
-  outline: 3px solid var(--maroon);
+  outline: 2px solid var(--maroon);
   outline-offset: 2px;
 }
 
@@ -46,7 +48,7 @@
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
@@ -61,7 +63,8 @@
 
 .fg-studio .fg-logo b {
   font-weight: 700;
-  background: var(--yellow);
+  background: #ffd814;
+  color: var(--maroon);
   padding: 0 5px;
   margin-left: 2px;
   border-radius: 5px;
@@ -69,7 +72,7 @@
 
 .fg-studio .fg-eyebrow {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   margin-bottom: 10px;
@@ -79,15 +82,15 @@
 .fg-studio h2,
 .fg-studio h3 {
   font-family: var(--display);
-  color: var(--maroon);
+  color: var(--text);
 }
 
 .fg-studio h1 {
-  font-size: clamp(30px, 3.2vw, 46px);
+  font-size: clamp(26px, 2.6vw, 32px);
   font-weight: 700;
-  line-height: 1.18;
+  line-height: 1.2;
   letter-spacing: -0.02em;
-  margin: 0 0 16px;
+  margin: 0 0 12px;
 }
 
 .fg-studio h1 em {
@@ -96,7 +99,7 @@
 
 .fg-studio .fg-lead {
   color: var(--muted);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.65;
   max-width: 540px;
   margin: 0;
@@ -108,25 +111,24 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 600 14px/1.2 Inter, system-ui, sans-serif;
+  font: 600 13.5px/1.25 Inter, system-ui, sans-serif;
   cursor: pointer;
-  padding: 10px 18px;
-  border-radius: 99px;
-  border: 2px solid var(--maroon);
-  background: #ffffff;
-  color: var(--maroon);
-  transition: background 0.2s, transform 0.2s;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .fg-studio .fg-btn:hover:not(:disabled),
 .fg-studio button:hover:not(:disabled) {
-  background: var(--blush);
-  transform: translateY(-1px);
+  background: #ebe2e5;
 }
 
 .fg-studio .fg-btn:disabled,
 .fg-studio button:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -143,61 +145,60 @@
 
 .fg-studio-card {
   background: var(--panel);
-  border: 1.5px solid var(--line);
-  border-radius: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
 }
 
 .fg-studio-input {
   width: 100%;
-  min-height: 44px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1.5px solid var(--line);
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
   background: #ffffff;
   color: var(--text);
   font: inherit;
   font-size: 14px;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .fg-studio-input::placeholder {
-  color: #9e7e88;
+  color: #9e9196;
 }
 
 .fg-studio-input:focus {
   outline: none;
   border-color: var(--maroon);
-  box-shadow: 0 0 0 3px var(--blush);
+  box-shadow: 0 0 0 3px rgba(121, 13, 50, 0.08);
 }
 
 .fg-studio-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 11px;
+  padding: 3px 10px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  border: 1.5px solid var(--line);
-  background: var(--blush);
+  border: 1px solid transparent;
+  background: var(--surface);
   color: var(--muted);
 }
 
 .fg-studio-chip.live {
-  background: var(--yellow);
-  border-color: var(--yellow);
-  color: var(--maroon-d);
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 .fg-dropzone {
-  border: 2px dashed var(--line);
-  border-radius: 18px;
-  background: var(--blush);
-  transition: border-color 0.2s, background 0.2s;
+  border: 1.5px dashed #dcd0d4;
+  border-radius: 14px;
+  background: var(--bg-2);
+  transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
 .fg-dropzone.active,
 .fg-dropzone:hover {
   border-color: var(--maroon);
-  background: #ffe3ef;
+  background: var(--surface);
 }

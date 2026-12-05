@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, FolderOpen, HardDrive, Link2, RefreshCw, Unplug } from 'lucide-react';
+import { FolderOpen, HardDrive, Link2, RefreshCw, Unplug } from 'lucide-react';
 import type { StudioDriveStatus } from '../../shared/types/studio.ts';
 
 interface DriveConnectionCardProps {
@@ -39,30 +39,27 @@ export function DriveConnectionCard({
   const isNotConfigured = drive?.status === 'not_configured';
 
   return (
-    <section className="fg-studio-card grid gap-3 p-4">
+    <section className="grid gap-3 rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-2)' }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <span
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full"
-            style={{
-              background: isConnected ? 'var(--yellow)' : 'var(--blush)',
-              color: 'var(--maroon)',
-            }}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white"
+            style={{ color: isConnected ? 'var(--success)' : 'var(--maroon)' }}
           >
-            {isConnected ? (
-              <CheckCircle2 size={18} aria-hidden="true" />
-            ) : needsReconnect ? (
-              <AlertCircle size={18} aria-hidden="true" />
-            ) : (
-              <HardDrive size={18} aria-hidden="true" />
-            )}
+            <HardDrive size={17} aria-hidden="true" />
           </span>
-          <div>
+
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14.5px] font-bold" style={{ color: 'var(--maroon)' }}>
-                Google Drive Connection
+              <span className="text-[14px] font-semibold" style={{ color: 'var(--text)' }}>
+                Google Drive
               </span>
-              <span className={`fg-studio-chip !py-0.5 !text-[11px] ${isConnected ? 'live' : ''}`}>
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium" style={{ color: isConnected ? 'var(--success)' : 'var(--muted)' }}>
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ background: isConnected ? 'var(--success)' : needsReconnect ? '#b45309' : 'var(--muted)' }}
+                  aria-hidden="true"
+                />
                 {isConnected
                   ? 'Connected'
                   : needsReconnect
@@ -74,24 +71,24 @@ export function DriveConnectionCard({
                         : 'Disconnected'}
               </span>
             </div>
-            <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
+            <div className="truncate text-[12.5px]" style={{ color: 'var(--muted)' }}>
               {isConnected && drive?.email
-                ? `Connected as ${drive.email} · Folder: FLUXGET/Albums (${drive.albums_folder_id ? 'ready' : 'initializing'})`
+                ? `${drive.email} · FLUXGET/Albums${drive.albums_folder_id ? '' : ' (initializing)'}`
                 : needsReconnect
-                  ? drive?.error ?? 'Your Google authorization expired or was revoked. Reconnect to resume uploads & streaming.'
+                  ? drive?.error ?? 'Authorization expired or revoked. Reconnect to resume uploads.'
                   : isNotConfigured
                     ? 'Cloud storage connection is currently unavailable.'
-                    : 'Connect your Google account so uploaded photos and videos are organized automatically under FLUXGET/Albums.'}
+                    : 'Connect your Google account to organize event albums under FLUXGET/Albums.'}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {!isConnected && !isNotConfigured && (
             <button
               type="button"
               disabled={busy}
-              className="fg-btn pri flex items-center gap-1.5 !px-4 !py-2 !text-[13px]"
+              className="fg-btn pri !px-3.5 !py-1.5 !text-[13px]"
               onClick={() => void run(onConnect)}
             >
               <Link2 size={14} aria-hidden="true" />
@@ -103,7 +100,8 @@ export function DriveConnectionCard({
               <button
                 type="button"
                 disabled={busy}
-                className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[12.5px]"
+                className="fg-btn !bg-transparent !px-3 !py-1.5 !text-[12.5px] hover:!bg-white"
+                style={{ color: 'var(--muted)' }}
                 onClick={() => void run(onRefresh)}
               >
                 <RefreshCw size={13} aria-hidden="true" />
@@ -113,15 +111,15 @@ export function DriveConnectionCard({
                 <button
                   type="button"
                   disabled={busy}
-                  className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[12.5px]"
+                  className="fg-btn !bg-white !px-3 !py-1.5 !text-[12.5px]"
                   onClick={() =>
                     void run(async () => {
                       if (folders) {
                         setFolders(null);
-                      } else {
-                        const list = await onLoadFolders();
-                        setFolders(list);
+                        return;
                       }
+                      const list = await onLoadFolders();
+                      setFolders(list);
                     })
                   }
                 >
@@ -129,16 +127,27 @@ export function DriveConnectionCard({
                   {folders ? 'Hide folders' : 'Drive folders'}
                 </button>
               )}
-              {confirmDisconnect ? (
+              {!confirmDisconnect ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="fg-btn !bg-transparent !px-2.5 !py-1.5 !text-[12.5px] text-rose-700 hover:!bg-rose-50"
+                  onClick={() => setConfirmDisconnect(true)}
+                >
+                  <Unplug size={13} aria-hidden="true" />
+                  Disconnect
+                </button>
+              ) : (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={busy}
-                    className="fg-btn pri !px-3 !py-1.5 !text-[12px]"
+                    className="fg-btn !bg-rose-700 !px-3 !py-1.5 !text-[12px] !text-white hover:!bg-rose-800"
                     onClick={() =>
                       void run(async () => {
-                        setConfirmDisconnect(false);
                         await onDisconnect();
+                        setConfirmDisconnect(false);
+                        setFolders(null);
                       })
                     }
                   >
@@ -146,22 +155,12 @@ export function DriveConnectionCard({
                   </button>
                   <button
                     type="button"
-                    className="fg-btn !px-3 !py-1.5 !text-[12px]"
+                    className="fg-btn !bg-white !px-2.5 !py-1.5 !text-[12px]"
                     onClick={() => setConfirmDisconnect(false)}
                   >
                     Cancel
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="fg-btn flex items-center gap-1.5 !px-3 !py-2 !text-[12.5px]"
-                  onClick={() => setConfirmDisconnect(true)}
-                >
-                  <Unplug size={13} aria-hidden="true" />
-                  Disconnect
-                </button>
               )}
             </>
           )}
@@ -169,33 +168,32 @@ export function DriveConnectionCard({
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-xl px-3 py-2 text-[12.5px] font-medium"
-          style={{ background: '#fff1f2', color: '#be123c' }}
-        >
+        <div className="text-[12.5px] font-medium text-rose-700" role="alert">
           {error}
         </div>
       )}
 
       {folders && (
-        <div
-          className="rounded-2xl border p-3 text-[12.5px]"
-          style={{ borderColor: 'var(--line)', background: 'var(--blush)' }}
-        >
-          <div className="mb-2 font-semibold" style={{ color: 'var(--maroon)' }}>
-            Authorized FLUXGET Drive folders ({folders.length})
+        <div className="border-t pt-3" style={{ borderColor: 'var(--line)' }}>
+          <div className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+            FLUXGET/Albums Folders ({folders.length})
           </div>
-          {folders.length === 0 ? (
-            <div style={{ color: 'var(--muted)' }}>No folders created yet under FLUXGET.</div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
+          {folders.length ? (
+            <div className="flex flex-wrap gap-1.5">
               {folders.map((f) => (
-                <span key={f.id} className="fg-studio-chip bg-white">
-                  <FolderOpen size={12} aria-hidden="true" />
+                <span
+                  key={f.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[12px] font-medium"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <FolderOpen size={12} style={{ color: 'var(--maroon)' }} aria-hidden="true" />
                   {f.name}
                 </span>
               ))}
+            </div>
+          ) : (
+            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
+              No subfolders created yet. Creating an album automatically initializes its Drive folder.
             </div>
           )}
         </div>

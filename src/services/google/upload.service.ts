@@ -43,6 +43,13 @@ export class UploadService {
     if (ext === 'heic') return 'image/heic';
     if (ext === 'heif') return 'image/heif';
     if (ext === 'gif') return 'image/gif';
+    if (ext === 'cr2') return 'image/x-canon-cr2';
+    if (ext === 'cr3') return 'image/x-canon-cr3';
+    if (ext === 'nef') return 'image/x-nikon-nef';
+    if (ext === 'nrw') return 'image/x-nikon-nrw';
+    if (ext === 'arw') return 'image/x-sony-arw';
+    if (ext === 'raf') return 'image/x-fuji-raf';
+    if (ext === 'dng') return 'image/x-adobe-dng';
     if (ext === 'mp4' || ext === 'm4v') return 'video/mp4';
     if (ext === 'mov') return 'video/quicktime';
     if (ext === 'webm') return 'video/webm';

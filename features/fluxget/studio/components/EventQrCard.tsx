@@ -10,9 +10,102 @@ import {
   ScanFace,
   Share2,
   ShieldOff,
+  Sparkles,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { StudioEvent } from '../../shared/types/studio.ts';
+
+interface QrFrameOption {
+  id: string;
+  label: string;
+  src: string;
+  // Coordinates in 686x1024 frame space so both live preview and 2x print export align identically.
+  cx: number;
+  qrY: number;
+  qrSize: number;
+  safeWidth: number;
+  titleY: number;
+  dateY: number;
+  scanY: number;
+}
+
+const FRAME_BASE_W = 686;
+const FRAME_BASE_H = 1024;
+
+const QR_FRAMES: QrFrameOption[] = [
+  {
+    id: 'royal-gold',
+    label: 'Royal Gold',
+    src: '/images/qr-frames/royal-gold.png',
+    cx: 343,
+    qrY: 508,
+    qrSize: 272,
+    safeWidth: 300,
+    titleY: 294,
+    dateY: 324,
+    scanY: 692,
+  },
+  {
+    id: 'magnolia-arch',
+    label: 'Magnolia',
+    src: '/images/qr-frames/magnolia-arch.png',
+    cx: 346,
+    qrY: 505,
+    qrSize: 310,
+    safeWidth: 370,
+    titleY: 274,
+    dateY: 304,
+    scanY: 710,
+  },
+  {
+    id: 'art-deco',
+    label: 'Art Deco',
+    src: '/images/qr-frames/art-deco.png',
+    cx: 343,
+    qrY: 512,
+    qrSize: 290,
+    safeWidth: 320,
+    titleY: 270,
+    dateY: 300,
+    scanY: 716,
+  },
+  {
+    id: 'wildflower',
+    label: 'Wildflower',
+    src: '/images/qr-frames/wildflower.png',
+    cx: 328,
+    qrY: 505,
+    qrSize: 274,
+    safeWidth: 310,
+    titleY: 282,
+    dateY: 312,
+    scanY: 696,
+  },
+  {
+    id: 'blush-peony',
+    label: 'Blush Peony',
+    src: '/images/qr-frames/blush-peony.png',
+    cx: 355,
+    qrY: 520,
+    qrSize: 286,
+    safeWidth: 320,
+    titleY: 288,
+    dateY: 318,
+    scanY: 718,
+  },
+  {
+    id: 'burgundy-rose',
+    label: 'Burgundy Rose',
+    src: '/images/qr-frames/burgundy-rose.png',
+    cx: 357,
+    qrY: 492,
+    qrSize: 214,
+    safeWidth: 224,
+    titleY: 302,
+    dateY: 330,
+    scanY: 650,
+  },
+];
 
 interface EventQrCardProps {
   event: StudioEvent;
@@ -29,13 +122,67 @@ const ACCESS_HINTS: Record<StudioEvent['access_mode'], string> = {
   private: 'Only you (the photographer) can view this album right now.',
 };
 
-async function createPrintableQrCardBlob(qrDataUrl: string, event: StudioEvent): Promise<Blob | null> {
-  const qrImg = new Image();
-  qrImg.src = qrDataUrl;
-  await new Promise<void>((resolve, reject) => {
-    qrImg.onload = () => resolve();
-    qrImg.onerror = () => reject(new Error('QR image load failed'));
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Image load failed: ${src}`));
+    img.src = src;
   });
+}
+
+async function createPrintableQrCardBlob(
+  qrDataUrl: string,
+  event: StudioEvent,
+  frame: QrFrameOption | null,
+): Promise<Blob | null> {
+  const qrImg = await loadImage(qrDataUrl);
+
+  if (frame) {
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = FRAME_BASE_W * scale;
+    canvas.height = FRAME_BASE_H * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const frameImg = await loadImage(frame.src);
+    ctx.drawImage(frameImg, 0, 0, canvas.width, canvas.height);
+
+    const cx = frame.cx * scale;
+    const maxW = frame.safeWidth * scale;
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#4a061b';
+    ctx.font = 'bold 46px Georgia, "Times New Roman", serif';
+    ctx.fillText(event.name.slice(0, 26), cx, frame.titleY * scale, maxW);
+
+    ctx.fillStyle = '#6f4a56';
+    ctx.font = '24px Inter, system-ui, sans-serif';
+    const sub = `${event.event_date}${event.location ? ` · ${event.location.slice(0, 22)}` : ''}`;
+    ctx.fillText(sub, cx, frame.dateY * scale, maxW);
+
+    const qrSize = frame.qrSize * scale;
+    const qrX = cx - qrSize / 2;
+    const qrY = frame.qrY * scale - qrSize / 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(qrX - 10, qrY - 10, qrSize + 20, qrSize + 20);
+    ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+
+    ctx.fillStyle = '#4a061b';
+    ctx.font = 'bold 26px Inter, system-ui, sans-serif';
+    ctx.fillText('Scan to view & download photos', cx, frame.scanY * scale, maxW);
+
+    ctx.fillStyle = '#8b6a74';
+    ctx.font = '600 18px Inter, system-ui, sans-serif';
+    ctx.fillText('FLUXGET', cx, (frame.scanY + 28) * scale, maxW);
+
+    return new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = 760;
@@ -65,8 +212,8 @@ async function createPrintableQrCardBlob(qrDataUrl: string, event: StudioEvent):
   // White QR plaque
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(140, 265, 480, 480);
-  ctx.strokeStyle = '#ffd814';
-  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#eee6e9';
+  ctx.lineWidth = 4;
   ctx.strokeRect(140, 265, 480, 480);
 
   ctx.drawImage(qrImg, 165, 290, 430, 430);
@@ -94,6 +241,31 @@ export function EventQrCard({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [qrPreview, setQrPreview] = useState<{ url: string; dataUrl: string } | null>(null);
+  const readStoredFrame = (albumId: string) => {
+    try {
+      return window.localStorage.getItem(`fluxget_qr_frame_${albumId}`) || 'none';
+    } catch {
+      return 'none';
+    }
+  };
+
+  const [frameState, setFrameState] = useState<{ eventId: string; frameId: string }>(() => ({
+    eventId: event.id,
+    frameId: readStoredFrame(event.id),
+  }));
+
+  const selectedFrameId = frameState.eventId === event.id ? frameState.frameId : readStoredFrame(event.id);
+
+  const selectFrame = (frameId: string) => {
+    setFrameState({ eventId: event.id, frameId });
+    try {
+      window.localStorage.setItem(`fluxget_qr_frame_${event.id}`, frameId);
+    } catch {
+      // Ignore storage errors in private mode.
+    }
+  };
+
+  const selectedFrame = QR_FRAMES.find((f) => f.id === selectedFrameId) ?? null;
 
   useEffect(() => {
     const targetUrl = event.qr_url;
@@ -172,11 +344,17 @@ export function EventQrCard({
   };
 
   const handleDownloadCard = async () => {
-    if (!qrPngUrl) return;
-    const blob = await createPrintableQrCardBlob(qrPngUrl, event);
+    if (!event.qr_url) return;
+    const highResQrUrl = await QRCode.toDataURL(event.qr_url, {
+      width: 800,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#4a061b', light: '#ffffff' },
+    });
+    const blob = await createPrintableQrCardBlob(highResQrUrl, event, selectedFrame);
     if (!blob) return;
     const url = URL.createObjectURL(blob);
-    triggerDownload(url, `${slug}-qr-card.png`, true);
+    triggerDownload(url, `${slug}${selectedFrame ? `-${selectedFrame.id}` : ''}-qr-card.png`, true);
   };
 
   const runAction = async (fn: () => Promise<void>) => {
@@ -193,37 +371,83 @@ export function EventQrCard({
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
-    <section className="fg-studio-card grid gap-4 p-5">
-      <div className="flex items-start justify-between gap-3">
+    <section className="grid gap-5 border-t pt-6" style={{ borderColor: 'var(--line)' }}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="!m-0 text-[17px] font-bold">2. QR Pass &amp; Guest Controls</h3>
-          <p className="mt-0.5 mb-0 text-[13px]" style={{ color: 'var(--muted)' }}>
+          <h3 className="!m-0 text-[20px] font-semibold" style={{ color: 'var(--text)' }}>
+            QR Pass &amp; Guest Controls
+          </h3>
+          <p className="mt-0.5 mb-0 text-[13.5px]" style={{ color: 'var(--muted)' }}>
             {ACCESS_HINTS[event.access_mode]}
           </p>
         </div>
-        <span className={`fg-studio-chip shrink-0 ${event.qr_url ? 'live' : ''}`}>
-          <QrCode size={12} aria-hidden="true" />
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold"
+          style={{
+            background: event.qr_url ? 'var(--success-bg)' : 'var(--surface)',
+            color: event.qr_url ? 'var(--success)' : 'var(--muted)',
+          }}
+        >
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ background: event.qr_url ? 'var(--success)' : 'var(--muted)' }}
+            aria-hidden="true"
+          />
           {event.qr_url ? 'QR Active' : event.share_status === 'revoked' ? 'Revoked' : 'Not issued'}
         </span>
       </div>
 
-      <div className="flex flex-wrap items-start gap-4">
+      <div className="grid items-start gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
+        {/* Left: Invitation-grade QR Pass Preview Stage */}
         <div
-          className="relative grid h-32 w-32 shrink-0 place-items-center overflow-hidden rounded-2xl border-2 bg-white p-1.5"
-          style={{ borderColor: event.qr_url ? 'var(--yellow)' : 'var(--line)' }}
-          aria-label="Album QR code preview"
+          className="grid place-items-center rounded-2xl p-4"
+          style={{ background: 'var(--bg-2)' }}
         >
+          <div
+            className={`relative shrink-0 overflow-hidden rounded-xl bg-white shadow-sm ${
+              selectedFrame ? 'w-40 aspect-[686/1024]' : 'grid h-36 w-36 place-items-center p-2'
+            }`}
+            aria-label="Album QR code preview"
+          >
+          {selectedFrame && (
+            <img
+              src={selectedFrame.src}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+            />
+          )}
           {qrPngUrl ? (
-            <img src={qrPngUrl} alt={`QR code for ${event.name}`} className="h-full w-full object-contain" />
+            selectedFrame ? (
+              <img
+                src={qrPngUrl}
+                alt={`QR code for ${event.name}`}
+                className="absolute -translate-x-1/2 -translate-y-1/2 bg-white object-contain p-0.5"
+                style={{
+                  left: `${(selectedFrame.cx / FRAME_BASE_W) * 100}%`,
+                  top: `${(selectedFrame.qrY / FRAME_BASE_H) * 100}%`,
+                  width: `${(selectedFrame.qrSize / FRAME_BASE_W) * 100}%`,
+                }}
+              />
+            ) : (
+              <img src={qrPngUrl} alt={`QR code for ${event.name}`} className="h-full w-full object-contain" />
+            )
           ) : (
-            <div className="grid place-items-center gap-1 text-center text-[11px]" style={{ color: 'var(--muted)' }}>
+            <div
+              className={`grid place-items-center gap-1 text-center text-[11px] ${
+                selectedFrame ? 'absolute inset-0' : ''
+              }`}
+              style={{ color: 'var(--muted)' }}
+            >
               <QrCode size={28} aria-hidden="true" />
               <span>Generate QR</span>
             </div>
           )}
         </div>
+        </div>
 
-        <div className="grid min-w-[220px] flex-1 gap-2.5">
+        {/* Right: Share URL, Frames, Actions */}
+        <div className="grid min-w-0 gap-3.5">
           {event.qr_url ? (
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -275,6 +499,47 @@ export function EventQrCard({
                 onChange={(e) => setExpiresDate(e.target.value)}
               />
             </label>
+          </div>
+
+          <div className="grid gap-1.5">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
+              <Sparkles size={13} aria-hidden="true" />
+              <span>QR Background Frame</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="QR background frame options">
+              <button
+                type="button"
+                aria-pressed={selectedFrameId === 'none'}
+                onClick={() => selectFrame('none')}
+                className={`grid h-[58px] min-w-[46px] place-items-center rounded-xl border bg-white px-2 text-[11px] font-semibold transition ${
+                  selectedFrameId === 'none'
+                    ? 'border-[var(--maroon)] text-[var(--maroon)] ring-2 ring-[var(--maroon)]/20'
+                    : 'border-[var(--line)] text-[var(--muted)] hover:border-[var(--maroon)]'
+                }`}
+              >
+                None
+              </button>
+              {QR_FRAMES.map((frame) => {
+                const active = selectedFrameId === frame.id;
+                return (
+                  <button
+                    key={frame.id}
+                    type="button"
+                    aria-label={`${frame.label} frame`}
+                    aria-pressed={active}
+                    title={frame.label}
+                    onClick={() => selectFrame(frame.id)}
+                    className={`relative h-[58px] w-[44px] shrink-0 overflow-hidden rounded-xl border bg-white p-0.5 transition ${
+                      active
+                        ? 'border-[var(--maroon)] ring-2 ring-[var(--maroon)]/20'
+                        : 'border-[var(--line)] hover:border-[var(--maroon)]'
+                    }`}
+                  >
+                    <img src={frame.src} alt="" className="h-full w-full object-contain" />
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2">

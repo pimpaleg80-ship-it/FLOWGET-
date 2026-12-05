@@ -18,13 +18,15 @@
     "typecheck": "tsc --noEmit",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "lint": "eslint web features",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "demo:camera-cloud": "node scripts/demo-camera-cloud.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.4",
     "@vercel/analytics": "^2.0.1",
     "archiver": "^7.0.1",
     "csv-parse": "^7.0.3",
+    "framer-motion": "^15.0.1",
     "hono": "^4.7.10",
     "lucide-react": "^1.87.0",
     "pdf-lib": "^1.17.1",

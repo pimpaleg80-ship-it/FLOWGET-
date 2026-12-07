@@ -65,6 +65,15 @@ function RouteSync() {
 }
 
 export function App() {
+  useEffect(() => {
+    if (document.querySelector('script[data-bot="W2MNs5nycAPr"]')) return;
+    const s = document.createElement('script');
+    s.src = 'https://instantknowledgebot.com/widget.js';
+    s.dataset.bot = 'W2MNs5nycAPr';
+    s.defer = true;
+    document.body.appendChild(s);
+  }, []);
+
   return (
     <BrowserRouter>
       <RouteSync />

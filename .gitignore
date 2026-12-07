@@ -14,4 +14,9 @@ face_service/.venv/
 face_service/__pycache__/
 face_service/.pytest_cache/
 face_service/models/*.onnx
+chatbot_service/.venv/
+chatbot_service/data/
+chatbot_service/__pycache__/
+chatbot_service/.pytest_cache/
+**/__pycache__/
 *.log

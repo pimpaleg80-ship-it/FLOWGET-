@@ -989,6 +989,57 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     return c.json({ ok: true, data: { items } });
   });
 
+  app.post('/invoices/manual', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const schema = z.object({
+      photographer_id: z.string().min(1),
+      plan_name: z.string().min(1).max(80),
+      description: z.string().max(200).optional(),
+      duration_label: z.string().max(60).optional(),
+      amount_inr: z.number().min(0).max(1_000_000),
+      discount_inr: z.number().min(0).max(1_000_000).optional(),
+      status: z.enum(['PAID', 'PENDING']).default('PAID'),
+      due_date: z.string().max(40).optional(),
+      customer_address: z.string().max(200).optional(),
+      payment_reference: z.string().max(80).optional(),
+      upi_id: z.string().max(120).optional(),
+    });
+    const parsed = schema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Please fill in all required invoice fields.' } }, 400);
+    }
+    try {
+      const dueIso = parsed.data.due_date ? new Date(parsed.data.due_date).toISOString() : undefined;
+      const invoice = await invoices.issueManualInvoice({
+        photographerId: parsed.data.photographer_id,
+        planName: parsed.data.plan_name,
+        description: parsed.data.description,
+        durationLabel: parsed.data.duration_label,
+        amountPaise: Math.round(parsed.data.amount_inr * 100),
+        discountPaise: parsed.data.discount_inr ? Math.round(parsed.data.discount_inr * 100) : 0,
+        status: parsed.data.status,
+        billingPeriodEnd: dueIso,
+        customerAddress: parsed.data.customer_address,
+        paymentReference: parsed.data.payment_reference,
+        upiIdOverride: parsed.data.upi_id,
+        actorProfileId: actor.profileId,
+      });
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.invoice.manual_create',
+        resourceType: 'invoice',
+        resourceId: invoice.id,
+        metadata: { invoice_number: invoice.invoice_number, amount_paise: invoice.amount_paise },
+        ip: getClientIp(c),
+      });
+      return c.json({ ok: true, data: { invoice } }, 201);
+    } catch (err) {
+      return handleErr(c, err);
+    }
+  });
+
   app.get('/invoices/:invoiceId/pdf', async (c) => {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;

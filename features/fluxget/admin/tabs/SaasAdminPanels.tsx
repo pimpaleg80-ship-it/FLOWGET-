@@ -58,6 +58,17 @@ export function SaasAdminPanels({
   const [csvText, setCsvText] = useState('');
   const [csvFilename, setCsvFilename] = useState('statement.csv');
   const [csvPreview, setCsvPreview] = useState<{ headers: string[]; mapping: Record<string, string>; preview_rows: Array<Record<string, unknown>> } | null>(null);
+  const [manualInvForm, setManualInvForm] = useState(() => ({
+    photographer_id: '',
+    plan_name: 'Standard',
+    description: 'Standard Album Plan',
+    duration_label: '1 Month',
+    amount_inr: '399',
+    status: 'PAID' as 'PAID' | 'PENDING',
+    due_date: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+    upi_id: '',
+  }));
+  const [manualInvBusy, setManualInvBusy] = useState(false);
   const [couponForm, setCouponForm] = useState({ code: '', discount_type: 'percent', discount_value: '20', description: '' });
   const [refundConfirm, setRefundConfirm] = useState<Record<string, { ref: string; date: string }>>({});
   const [upiForm, setUpiForm] = useState({
@@ -90,7 +101,13 @@ export function SaasAdminPanels({
     }
     if (section === 'storage') return saasAdminApi.getStorage();
     if (section === 'coupons') return saasAdminApi.getCoupons();
-    if (section === 'invoices') return saasAdminApi.getInvoices();
+    if (section === 'invoices') {
+      const [invs, custs] = await Promise.all([
+        saasAdminApi.getInvoices(),
+        saasAdminApi.getCustomers('', 'all', 100, 0),
+      ]);
+      return { items: invs.items, customers: custs.items };
+    }
     if (section === 'refunds') return saasAdminApi.getRefunds();
     if (section === 'payment-settings') return saasAdminApi.getPaymentSettings();
     return saasAdminApi.getAuditLogs();
@@ -1153,17 +1170,124 @@ export function SaasAdminPanels({
 
   if (section === 'invoices') {
     const items = (data.items as Array<Record<string, unknown>>) ?? [];
+    const customers = (data.customers as Array<Record<string, unknown>>) ?? [];
     return (
-      <div className="fx-pane grid gap-2 p-4 text-[13px]">
-        <h2 className="text-[16px] font-bold">Generated Invoices ({items.length})</h2>
-        {items.map((inv) => (
-          <div key={String(inv.id)} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
-            <span><strong>{String(inv.invoice_number)}</strong> · {String(inv.customer_email)} · {String(inv.plan_name)} · {inrFromPaise(inv.amount_paise)}</span>
-            <button type="button" className="fx-btn fx-sm inline-flex items-center gap-1" onClick={() => void saasAdminApi.downloadInvoicePdf(String(inv.id), String(inv.invoice_number))}>
-              <Download size={13} /> Download PDF
+      <div className="grid gap-4">
+        <form
+          className="fx-pane grid gap-3 p-4 text-[13px]"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!manualInvForm.photographer_id || manualInvBusy) return;
+            setManualInvBusy(true);
+            void saasAdminApi
+              .createManualInvoice({
+                photographer_id: manualInvForm.photographer_id,
+                plan_name: manualInvForm.plan_name.trim(),
+                description: manualInvForm.description.trim() || undefined,
+                duration_label: manualInvForm.duration_label.trim() || undefined,
+                amount_inr: Number(manualInvForm.amount_inr || 0),
+                status: manualInvForm.status,
+                due_date: manualInvForm.due_date || undefined,
+                upi_id: manualInvForm.upi_id.trim() || undefined,
+              })
+              .then((res) => {
+                onToast(`Invoice ${String(res.invoice.invoice_number ?? '')} generated`);
+                void load();
+              })
+              .catch((err) => onToast(err instanceof Error ? err.message : 'Could not generate invoice'))
+              .finally(() => setManualInvBusy(false));
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[16px] font-bold">Manual Invoice Generator (with QR)</h2>
+            <span className="fx-m text-[11.5px]">Stored securely in PostgreSQL `invoices` table</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <select
+              required
+              className="fx-in"
+              value={manualInvForm.photographer_id}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, photographer_id: e.target.value }))}
+            >
+              <option value="">Select customer…</option>
+              {customers.map((c) => (
+                <option key={String(c.id)} value={String(c.id)}>
+                  {String(c.display_name || c.full_name || c.email)} ({String(c.email)})
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              className="fx-in"
+              placeholder="Plan name (e.g. Standard)"
+              value={manualInvForm.plan_name}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, plan_name: e.target.value }))}
+            />
+            <input
+              className="fx-in"
+              placeholder="Description (e.g. Standard Album Plan)"
+              value={manualInvForm.description}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, description: e.target.value }))}
+            />
+            <input
+              className="fx-in"
+              placeholder="Duration (e.g. 1 Month)"
+              value={manualInvForm.duration_label}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, duration_label: e.target.value }))}
+            />
+            <input
+              required
+              type="number"
+              min="0"
+              step="0.01"
+              className="fx-in"
+              placeholder="Amount (INR)"
+              value={manualInvForm.amount_inr}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, amount_inr: e.target.value }))}
+            />
+            <select
+              className="fx-in"
+              value={manualInvForm.status}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, status: e.target.value as 'PAID' | 'PENDING' }))}
+            >
+              <option value="PAID">Status: PAID</option>
+              <option value="PENDING">Status: PENDING</option>
+            </select>
+            <input
+              type="date"
+              className="fx-in"
+              title="Expiry / Due Date"
+              value={manualInvForm.due_date}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, due_date: e.target.value }))}
+            />
+            <input
+              className="fx-in"
+              placeholder="Optional UPI ID (uses PhonePe QR if blank)"
+              value={manualInvForm.upi_id}
+              onChange={(e) => setManualInvForm((p) => ({ ...p, upi_id: e.target.value }))}
+            />
+            <button
+              type="submit"
+              disabled={manualInvBusy}
+              className="fx-btn"
+              style={{ background: '#790D32', borderColor: '#790D32', color: '#FFFFFF' }}
+            >
+              {manualInvBusy ? 'Generating…' : 'Generate Invoice PDF'}
             </button>
           </div>
-        ))}
+        </form>
+
+        <div className="fx-pane grid gap-2 p-4 text-[13px]">
+          <h2 className="text-[16px] font-bold">Generated Invoices ({items.length})</h2>
+          {items.map((inv) => (
+            <div key={String(inv.id)} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
+              <span><strong>{String(inv.invoice_number)}</strong> · {String(inv.customer_email)} · {String(inv.plan_name)} · {inrFromPaise(inv.amount_paise)}</span>
+              <button type="button" className="fx-btn fx-sm inline-flex items-center gap-1" onClick={() => void saasAdminApi.downloadInvoicePdf(String(inv.id), String(inv.invoice_number))}>
+                <Download size={13} /> Download PDF
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

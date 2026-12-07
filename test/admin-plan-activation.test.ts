@@ -220,6 +220,28 @@ describe('FLUXGET Admin-Granted Plan Activation, Sync & Security', () => {
       body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: 'signature' }),
     });
     assert.equal(premBlockedOnMini.status, 403);
+    // Manual invoice generation with embedded QR + PENDING status
+    const manualInvRes = await app.request('/api/v1/admin/invoices/manual', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${adminJwt}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        photographer_id: photographerId,
+        plan_name: 'Premium',
+        description: 'Premium Album Plan',
+        duration_label: '1 Month',
+        amount_inr: 599,
+        status: 'PENDING',
+        due_date: '2026-12-31',
+      }),
+    });
+    assert.equal(manualInvRes.status, 201);
+    const manualInv = ((await manualInvRes.json()) as { data: { invoice: { id: string } } }).data.invoice;
+    const manualPdfRes = await app.request(`/api/v1/admin/invoices/${manualInv.id}/pdf`, {
+      headers: { authorization: `Bearer ${adminJwt}` },
+    });
+    assert.equal(manualPdfRes.status, 200);
+    const manualPdfBytes = Buffer.from(await manualPdfRes.arrayBuffer());
+    assert.ok(manualPdfBytes.subarray(0, 5).toString('utf8') === '%PDF-');
   });
 
   it('blocks non-admin customers from granting themselves plans', async () => {

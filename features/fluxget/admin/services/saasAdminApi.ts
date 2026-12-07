@@ -184,6 +184,24 @@ export const saasAdminApi = {
       body: JSON.stringify({ is_active }),
     }),
   getInvoices: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/invoices'),
+  createManualInvoice: (body: {
+    photographer_id: string;
+    plan_name: string;
+    description?: string;
+    duration_label?: string;
+    amount_inr: number;
+    discount_inr?: number;
+    status: 'PAID' | 'PENDING';
+    due_date?: string;
+    customer_address?: string;
+    payment_reference?: string;
+    upi_id?: string;
+  }) =>
+    req<{ invoice: Record<string, unknown> }>('/api/v1/admin/invoices/manual', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   downloadInvoicePdf: async (invoiceId: string, invoiceNumber: string) => {
     const res = await fetch(`/api/v1/admin/invoices/${encodeURIComponent(invoiceId)}/pdf`, {
       headers: adminHeaders(),

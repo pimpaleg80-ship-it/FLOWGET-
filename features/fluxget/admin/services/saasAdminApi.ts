@@ -216,6 +216,10 @@ export const saasAdminApi = {
     a.click();
     URL.revokeObjectURL(url);
   },
+  deleteInvoice: (invoiceId: string) =>
+    req<{ deleted: boolean; id: string }>(`/api/v1/admin/invoices/${encodeURIComponent(invoiceId)}`, {
+      method: 'DELETE',
+    }),
   getRefunds: () => req<{ items: Array<Record<string, unknown>> }>('/api/v1/admin/refunds'),
   createRefund: (payment_request_id: string, reason: string) =>
     req('/api/v1/admin/refunds', {

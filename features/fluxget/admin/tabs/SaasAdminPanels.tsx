@@ -69,6 +69,7 @@ export function SaasAdminPanels({
     upi_id: '',
   }));
   const [manualInvBusy, setManualInvBusy] = useState(false);
+  const [confirmDeleteInvId, setConfirmDeleteInvId] = useState<string | null>(null);
   const [couponForm, setCouponForm] = useState({ code: '', discount_type: 'percent', discount_value: '20', description: '' });
   const [refundConfirm, setRefundConfirm] = useState<Record<string, { ref: string; date: string }>>({});
   const [upiForm, setUpiForm] = useState({
@@ -1279,14 +1280,56 @@ export function SaasAdminPanels({
 
         <div className="fx-pane grid gap-2 p-4 text-[13px]">
           <h2 className="text-[16px] font-bold">Generated Invoices ({items.length})</h2>
-          {items.map((inv) => (
-            <div key={String(inv.id)} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
-              <span><strong>{String(inv.invoice_number)}</strong> · {String(inv.customer_email)} · {String(inv.plan_name)} · {inrFromPaise(inv.amount_paise)}</span>
-              <button type="button" className="fx-btn fx-sm inline-flex items-center gap-1" onClick={() => void saasAdminApi.downloadInvoicePdf(String(inv.id), String(inv.invoice_number))}>
-                <Download size={13} /> Download PDF
-              </button>
-            </div>
-          ))}
+          {items.map((inv) => {
+            const invId = String(inv.id);
+            const invNum = String(inv.invoice_number);
+            return (
+              <div key={invId} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
+                <span><strong>{invNum}</strong> · {String(inv.customer_email)} · {String(inv.plan_name)} · {inrFromPaise(inv.amount_paise)}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="fx-btn fx-sm inline-flex items-center gap-1"
+                    onClick={() => void saasAdminApi.downloadInvoicePdf(invId, invNum)}
+                  >
+                    <Download size={13} /> Download PDF
+                  </button>
+                  {confirmDeleteInvId === invId ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fx-btn fx-sm"
+                        style={{ background: '#9f1239', borderColor: '#9f1239', color: '#FFFFFF' }}
+                        onClick={() =>
+                          void saasAdminApi
+                            .deleteInvoice(invId)
+                            .then(() => {
+                              setConfirmDeleteInvId(null);
+                              onToast(`Deleted invoice ${invNum} from database`);
+                              void load();
+                            })
+                            .catch((err) => onToast(err instanceof Error ? err.message : 'Could not delete invoice'))
+                        }
+                      >
+                        Confirm Delete
+                      </button>
+                      <button type="button" className="fx-btn fx-sm" onClick={() => setConfirmDeleteInvId(null)}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fx-btn fx-sm"
+                      onClick={() => setConfirmDeleteInvId(invId)}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     );

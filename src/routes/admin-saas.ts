@@ -1055,6 +1055,26 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     });
   });
 
+  app.delete('/invoices/:invoiceId', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const invoiceId = c.req.param('invoiceId');
+    const result = await invoices.deleteInvoice(invoiceId);
+    if (!result.deleted) {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Invoice not found' } }, 404);
+    }
+    await writeAuditLog(appCtx, {
+      actorProfileId: actor.profileId,
+      actorRole: 'admin',
+      action: 'admin.invoice.delete',
+      resourceType: 'invoice',
+      resourceId: invoiceId,
+      metadata: { invoice_number: result.invoice_number ?? null },
+      ip: getClientIp(c),
+    });
+    return c.json({ ok: true, data: { deleted: true, id: invoiceId } });
+  });
+
   app.get('/refunds', async (c) => {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;

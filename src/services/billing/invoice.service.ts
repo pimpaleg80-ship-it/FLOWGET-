@@ -324,6 +324,13 @@ export class InvoiceService {
     return (await this.ctx.db.get<InvoiceRow>(`SELECT * FROM invoices WHERE id = $1`, [invoiceId])) ?? null;
   }
 
+  async deleteInvoice(invoiceId: string): Promise<{ deleted: boolean; invoice_number?: string }> {
+    const existing = await this.getInvoiceById(invoiceId);
+    if (!existing) return { deleted: false };
+    const res = await this.ctx.db.run(`DELETE FROM invoices WHERE id = $1`, [invoiceId]);
+    return { deleted: res.changes > 0, invoice_number: existing.invoice_number };
+  }
+
   async listCustomerInvoices(photographerId: string): Promise<InvoiceRow[]> {
     return this.ctx.db.query<InvoiceRow>(
       `SELECT * FROM invoices WHERE photographer_id = $1 ORDER BY issued_at DESC LIMIT 50`,

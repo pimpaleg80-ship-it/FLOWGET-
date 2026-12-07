@@ -242,6 +242,17 @@ describe('FLUXGET Admin-Granted Plan Activation, Sync & Security', () => {
     assert.equal(manualPdfRes.status, 200);
     const manualPdfBytes = Buffer.from(await manualPdfRes.arrayBuffer());
     assert.ok(manualPdfBytes.subarray(0, 5).toString('utf8') === '%PDF-');
+
+    // Admin deletes invoice after downloading -> removed from DB (404 on subsequent PDF fetch)
+    const delInvRes = await app.request(`/api/v1/admin/invoices/${manualInv.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${adminJwt}` },
+    });
+    assert.equal(delInvRes.status, 200);
+    const afterDelPdf = await app.request(`/api/v1/admin/invoices/${manualInv.id}/pdf`, {
+      headers: { authorization: `Bearer ${adminJwt}` },
+    });
+    assert.equal(afterDelPdf.status, 404);
   });
 
   it('blocks non-admin customers from granting themselves plans', async () => {

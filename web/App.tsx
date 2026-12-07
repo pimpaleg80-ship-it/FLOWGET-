@@ -24,6 +24,17 @@ const LEGACY_HASH_ROUTES: Record<string, string> = {
   '#terms': '/terms',
 };
 
+const CHATBOT_ALLOWED_PATHS = new Set([
+  '/',
+  '/features',
+  '/how-it-works',
+  '/pricing',
+  '/about',
+  '/privacy',
+  '/terms',
+  '/camera-to-cloud',
+]);
+
 function LegacyWebsiteRedirect() {
   const { hash } = useLocation();
   return <Navigate to={LEGACY_HASH_ROUTES[hash] ?? '/'} replace />;
@@ -59,25 +70,30 @@ function RouteSync() {
     } else {
       document.title = 'FLUXGET – Share photos with one scan';
     }
+
+    const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+    const showChatbot = CHATBOT_ALLOWED_PATHS.has(normalizedPath);
+    const widgetRoot = document.getElementById('fluxio-chatbot-root');
+    if (widgetRoot) {
+      widgetRoot.style.display = showChatbot ? '' : 'none';
+    }
+    if (showChatbot && !document.querySelector('script[data-fluxget-chatbot="1"]')) {
+      const rawUrl = (import.meta.env.VITE_CHATBOT_API_URL as string | undefined)?.trim();
+      const chatbotApiUrl = (rawUrl || '/chatbot-api').replace(/\/+$/, '');
+      const s = document.createElement('script');
+      s.src = `${chatbotApiUrl}/static/widget.js`;
+      s.dataset.fluxgetChatbot = '1';
+      s.dataset.apiUrl = chatbotApiUrl;
+      s.dataset.whatsapp = (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || '919322616210';
+      s.defer = true;
+      document.body.appendChild(s);
+    }
   }, [pathname, hash, navigate]);
 
   return null;
 }
 
 export function App() {
-  useEffect(() => {
-    const rawUrl = (import.meta.env.VITE_CHATBOT_API_URL as string | undefined)?.trim();
-    const chatbotApiUrl = (rawUrl || '/chatbot-api').replace(/\/+$/, '');
-    if (document.querySelector('script[data-fluxget-chatbot="1"]')) return;
-    const s = document.createElement('script');
-    s.src = `${chatbotApiUrl}/static/widget.js`;
-    s.dataset.fluxgetChatbot = '1';
-    s.dataset.apiUrl = chatbotApiUrl;
-    s.dataset.whatsapp = (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || '919322616210';
-    s.defer = true;
-    document.body.appendChild(s);
-  }, []);
-
   return (
     <BrowserRouter>
       <RouteSync />

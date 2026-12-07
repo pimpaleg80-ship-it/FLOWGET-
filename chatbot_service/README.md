@@ -8,7 +8,7 @@ FastAPI + PocketFlow + Google Gemini (`google-genai`) + SQLite FTS5 customer sup
 2. In your Vercel Project Settings -> Environment Variables, set:
    - `GEMINI_API_KEY` (required)
    - `ADMIN_API_KEY` (required for `/chatbot-api/api/admin/*`)
-   - `GEMINI_MODEL` (optional, defaults to `gemini-2.5-flash`)
+   - `GEMINI_MODEL` (optional, defaults to `gemini-3.5-flash-lite`)
 3. Push to `main` or run `vercel --prod`. The widget loads automatically from `/chatbot-api/static/widget.js` in [web/App.tsx](../web/App.tsx).
 
 ## Local Development

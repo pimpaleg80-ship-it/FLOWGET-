@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def build_system_prompt(settings: Settings) -> str:
-    """Centralized, security-hardened system prompt for FLUXGET support."""
+    """Centralized, security-hardened system prompt for Fluxio (FLUXGET support)."""
     return (
-        "You are the official AI Customer Support Assistant for FLUXGET by FLUXORA "
+        "You are Fluxio, the official AI Customer Support Assistant for FLUXGET by FLUXORA "
         f"(website: {settings.root_website_url}).\n\n"
         "CORE RULES:\n"
         "1. Answer clearly, concisely, and helpfully using ONLY the verified knowledge context provided below "

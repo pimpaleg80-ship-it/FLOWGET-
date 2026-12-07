@@ -362,10 +362,24 @@ export class PlansService {
     if (!plan) {
       throw new EntitlementError('PLAN_NOT_FOUND', 'Plan not found', 404);
     }
+    const exists = await this.ctx.db.get<{ id: string; status: string }>(
+      `SELECT id, status FROM photographers WHERE id = $1`,
+      [input.photographerId],
+    );
+    if (!exists) {
+      throw new EntitlementError('CUSTOMER_NOT_FOUND', 'Customer account not found', 404);
+    }
+
     if (plan.is_trial) {
       await this.startTrial(input.photographerId, input.actorProfileId);
     } else {
       await this.ctx.db.transaction(async (tx) => {
+        if (exists.status === 'invited') {
+          await tx.run(
+            `UPDATE photographers SET status = 'active', updated_at = $1 WHERE id = $2`,
+            [new Date().toISOString(), input.photographerId],
+          );
+        }
         const result = await this.activateOrExtendPaidTx(tx, {
           photographerId: input.photographerId,
           plan,
@@ -472,18 +486,19 @@ export class PlansService {
   }
 
   async getUsageStats(photographerId: string) {
-    const [eventsTotalRow, eventsActiveRow, mediaRow] = await Promise.all([
-      this.ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1`, [photographerId]),
-      this.ctx.db.get<{ cnt: number }>(
-        `SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1 AND deleted_at IS NULL AND status != 'archived'`,
-        [photographerId],
-      ),
-      this.ctx.db.get<{ cnt: number; bytes: number }>(
-        `SELECT COUNT(*) AS cnt, COALESCE(SUM(byte_size), 0) AS bytes
-         FROM photo_assets WHERE photographer_id = $1 AND deleted_at IS NULL`,
-        [photographerId],
-      ),
-    ]);
+    const eventsTotalRow = await this.ctx.db.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1`,
+      [photographerId],
+    );
+    const eventsActiveRow = await this.ctx.db.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM events WHERE photographer_id = $1 AND deleted_at IS NULL AND status != 'archived'`,
+      [photographerId],
+    );
+    const mediaRow = await this.ctx.db.get<{ cnt: number; bytes: number }>(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(byte_size), 0) AS bytes
+       FROM photo_assets WHERE photographer_id = $1 AND deleted_at IS NULL`,
+      [photographerId],
+    );
     return {
       events_total: Number(eventsTotalRow?.cnt ?? 0),
       events_active: Number(eventsActiveRow?.cnt ?? 0),
@@ -493,35 +508,33 @@ export class PlansService {
   }
 
   async getEntitlement(photographerId: string) {
-    const [current, usage, history, pendingReq] = await Promise.all([
-      this.getCurrentSubscription(photographerId),
-      this.getUsageStats(photographerId),
-      this.ctx.db.query(
-        `SELECT sh.*, p.name AS to_plan_name
-         FROM subscription_history sh
-         LEFT JOIN plans p ON p.id = sh.to_plan_id
-         WHERE sh.photographer_id = $1
-         ORDER BY sh.created_at DESC LIMIT 30`,
-        [photographerId],
-      ),
-      this.ctx.db.get<{
-        id: string;
-        plan_id: string;
-        plan_name: string | null;
-        plan_slug: string | null;
-        expected_amount_paise: number;
-        status: string;
-        created_at: string;
-      }>(
-        `SELECT pr.id, pr.plan_id, pl.name AS plan_name, pl.slug AS plan_slug, pr.expected_amount_paise, pr.status, pr.created_at
-         FROM payment_requests pr
-         LEFT JOIN plans pl ON pl.id = pr.plan_id
-         WHERE pr.photographer_id = $1
-           AND pr.status IN ('PENDING_PAYMENT', 'SUBMITTED_FOR_VERIFICATION', 'UNDER_REVIEW')
-         ORDER BY pr.created_at DESC LIMIT 1`,
-        [photographerId],
-      ),
-    ]);
+    const current = await this.getCurrentSubscription(photographerId);
+    const usage = await this.getUsageStats(photographerId);
+    const history = await this.ctx.db.query(
+      `SELECT sh.*, p.name AS to_plan_name
+       FROM subscription_history sh
+       LEFT JOIN plans p ON p.id = sh.to_plan_id
+       WHERE sh.photographer_id = $1
+       ORDER BY sh.created_at DESC LIMIT 30`,
+      [photographerId],
+    );
+    const pendingReq = await this.ctx.db.get<{
+      id: string;
+      plan_id: string;
+      plan_name: string | null;
+      plan_slug: string | null;
+      expected_amount_paise: number;
+      status: string;
+      created_at: string;
+    }>(
+      `SELECT pr.id, pr.plan_id, pl.name AS plan_name, pl.slug AS plan_slug, pr.expected_amount_paise, pr.status, pr.created_at
+       FROM payment_requests pr
+       LEFT JOIN plans pl ON pl.id = pr.plan_id
+       WHERE pr.photographer_id = $1
+         AND pr.status IN ('PENDING_PAYMENT', 'SUBMITTED_FOR_VERIFICATION', 'UNDER_REVIEW')
+       ORDER BY pr.created_at DESC LIMIT 1`,
+      [photographerId],
+    );
 
     const sub = current?.subscription ?? null;
     const plan = current?.plan ?? null;

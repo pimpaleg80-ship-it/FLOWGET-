@@ -52,12 +52,26 @@ export class PostgresDb implements DbClient {
   private pool: InstanceType<typeof Pool>;
 
   constructor(databaseUrl: string) {
-    this.pool = new Pool({
+    // Reuse a single tiny Pool per Lambda container so Supabase Session Pooler (max 15) is never exhausted.
+    const g = globalThis as typeof globalThis & { __fgPgPools?: Map<string, InstanceType<typeof Pool>> };
+    if (!g.__fgPgPools) g.__fgPgPools = new Map();
+    const existing = g.__fgPgPools.get(databaseUrl);
+    if (existing) {
+      this.pool = existing;
+      return;
+    }
+
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const pool = new Pool({
       connectionString: databaseUrl,
-      max: 10,
-      idleTimeoutMillis: 30_000,
+      max: isServerless ? 2 : 6,
+      idleTimeoutMillis: isServerless ? 5_000 : 30_000,
+      connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: isServerless,
       ssl: shouldUseSsl(databaseUrl) ? { rejectUnauthorized: false } : undefined,
     });
+    g.__fgPgPools.set(databaseUrl, pool);
+    this.pool = pool;
   }
 
   async migrate(migrationPath: string): Promise<void> {

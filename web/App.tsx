@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Analytics } from '@vercel/analytics/react';
 import { AdminShell } from '../features/fluxget/admin/components/AdminShell.tsx';
 import { SiteLayout } from '../features/fluxget/site/components/SiteLayout.tsx';
 import { AboutPage } from '../features/fluxget/site/pages/AboutPage.tsx';
@@ -122,6 +123,7 @@ export function App() {
         <Route path="/admin/*" element={<AdminShell />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <Analytics />
     </BrowserRouter>
   );
 }

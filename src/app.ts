@@ -77,6 +77,74 @@ export async function createApp(
 
   const app = new Hono();
 
+  const configuredOrigins = new Set<string>();
+  for (const rawUrl of [config.publicGalleryBaseUrl, config.googleRedirectUri]) {
+    if (!rawUrl) continue;
+    try {
+      configuredOrigins.add(new URL(rawUrl).origin);
+    } catch {
+      // Ignore malformed optional URL
+    }
+  }
+
+  app.use('*', async (c, next) => {
+    const reqOrigin = c.req.header('origin');
+    if (reqOrigin) {
+      let allowed = false;
+      try {
+        const parsed = new URL(reqOrigin);
+        const hostOrigin = new URL(c.req.url).origin;
+        const isLocalDev =
+          config.nodeEnv !== 'production' &&
+          (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+        allowed =
+          parsed.origin === hostOrigin ||
+          configuredOrigins.has(parsed.origin) ||
+          parsed.hostname.endsWith('.vercel.app') ||
+          isLocalDev;
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) {
+        return c.json({ ok: false, error: { code: 'ORIGIN_NOT_ALLOWED', message: 'Cross-origin request blocked' } }, 403);
+      }
+      c.header('Access-Control-Allow-Origin', reqOrigin);
+      c.header('Access-Control-Allow-Credentials', 'true');
+      c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+      c.header('Vary', 'Origin');
+      if (c.req.method === 'OPTIONS') {
+        return c.body(null, 204);
+      }
+    }
+
+    await next();
+
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    if (config.nodeEnv === 'production') {
+      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+
+    const reqPath = new URL(c.req.url).pathname;
+    if (
+      reqPath.startsWith('/api/v1/auth') ||
+      reqPath.startsWith('/api/v1/admin') ||
+      reqPath.startsWith('/api/v1/billing') ||
+      reqPath.startsWith('/api/v1/payments') ||
+      reqPath.startsWith('/api/v1/photographer') ||
+      reqPath.startsWith('/api/v1/c2c') ||
+      reqPath.startsWith('/api/google') ||
+      reqPath.startsWith('/api/albums') ||
+      reqPath.startsWith('/api/media') ||
+      reqPath.startsWith('/api/internal')
+    ) {
+      c.header('Cache-Control', 'no-store, private');
+    }
+  });
+
   app.onError((err, c) => {
     console.error('[HTTP ERROR]', err);
     const message = config.nodeEnv === 'production' ? 'Internal server error' : err.message;

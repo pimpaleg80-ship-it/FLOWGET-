@@ -351,7 +351,23 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
     }
 
-    await appCtx.auth.requestPasswordReset?.(parsed.data.email, parsed.data.redirect_to);
+    let safeRedirectTo: string | undefined;
+    if (parsed.data.redirect_to) {
+      try {
+        const target = new URL(parsed.data.redirect_to);
+        const reqOrigin = new URL(c.req.url).origin;
+        const pubOrigin = appCtx.config.publicGalleryBaseUrl
+          ? new URL(appCtx.config.publicGalleryBaseUrl).origin
+          : '';
+        if (target.origin === reqOrigin || (pubOrigin && target.origin === pubOrigin)) {
+          safeRedirectTo = target.toString();
+        }
+      } catch {
+        safeRedirectTo = undefined;
+      }
+    }
+
+    await appCtx.auth.requestPasswordReset?.(parsed.data.email, safeRedirectTo);
     return c.json({ ok: true, data: { sent: true } });
   });
 

@@ -184,18 +184,13 @@
 
 @media (max-width: 820px) {
   .fg-site .fg-nav-in {
-    flex-wrap: wrap;
     height: auto;
-    padding: 12px 22px;
+    padding: 10px 16px;
     gap: 8px;
   }
-  .fg-site .fg-links {
-    width: 100%;
-    overflow-x: auto;
-    margin: 0;
-  }
   .fg-site .fg-nbtn {
-    display: none;
+    padding: 7px 14px;
+    font-size: 13px;
   }
 }
 

@@ -81,6 +81,13 @@ export function SiteNav() {
                 {item.label}
               </NavLink>
             ))}
+            <Link
+              to="/studio"
+              onClick={() => setOpenAtPath(null)}
+              className="mt-2 flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--maroon)] px-4 text-[15px] font-semibold text-white transition-colors hover:bg-[var(--maroon-d)]"
+            >
+              Open Studio
+            </Link>
           </div>
         </div>
       )}

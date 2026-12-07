@@ -259,7 +259,7 @@ body {
    FLUXGET — Guest Experience Designer & Public Cover System
    Scoped under .fg-guest, .fg-phone, .fg-ad to avoid global collisions
    ============================================================================ */
-.fg-phone {
+.fg-gx-phone {
   width: 390px;
   height: 800px;
   border-radius: 44px;
@@ -268,7 +268,7 @@ body {
   box-shadow: 0 40px 80px -30px rgba(122, 11, 46, 0.55), 0 0 0 2px #2a2a2a inset;
   transform-origin: top left;
 }
-.fg-phone-screen {
+.fg-gx-phone-screen {
   width: 100%;
   height: 100%;
   border-radius: 34px;

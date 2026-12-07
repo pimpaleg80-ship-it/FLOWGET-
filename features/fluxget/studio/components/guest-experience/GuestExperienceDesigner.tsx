@@ -933,10 +933,10 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
                 style={{ height: Math.round(800 * phoneScale) }}
               >
                 <div
-                  className="fg-phone"
+                  className="fg-gx-phone"
                   style={{ transform: `scale(${phoneScale})` }}
                 >
-                  <div className="fg-phone-screen">
+                  <div className="fg-gx-phone-screen">
                     <GuestExperienceView
                       design={design}
                       albumTitle={event.name}

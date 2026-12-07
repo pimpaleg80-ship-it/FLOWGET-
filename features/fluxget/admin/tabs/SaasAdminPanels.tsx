@@ -867,6 +867,7 @@ export function SaasAdminPanels({
           const plan = (ent.plan as Record<string, unknown>) ?? null;
           const usage = (ent.usage as Record<string, unknown>) ?? {};
           const payments = (customerDetail.payments as Array<Record<string, unknown>>) ?? [];
+          const custInvoices = (customerDetail.invoices as Array<Record<string, unknown>>) ?? [];
           const endMs = sub?.current_period_end ? Date.parse(String(sub.current_period_end)) : NaN;
           const remDays = Number.isFinite(endMs) ? Math.max(0, Math.ceil((endMs - nowMs) / 86_400_000)) : null;
 
@@ -916,6 +917,20 @@ export function SaasAdminPanels({
                     Activate {slug.replace('-monthly', '').replace(/^./, (ch) => ch.toUpperCase())}
                   </button>
                 ))}
+                {custInvoices[0] && (
+                  <button
+                    type="button"
+                    className="fx-btn fx-sm inline-flex items-center gap-1"
+                    onClick={() =>
+                      void saasAdminApi.downloadInvoicePdf(
+                        String(custInvoices[0].id),
+                        String(custInvoices[0].invoice_number || 'invoice'),
+                      )
+                    }
+                  >
+                    <Download size={13} /> Download Invoice
+                  </button>
+                )}
                 <button
                   type="button"
                   className="fx-btn fx-sm"

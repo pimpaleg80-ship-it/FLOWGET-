@@ -88,6 +88,27 @@ describe('FLUXGET Admin-Granted Plan Activation, Sync & Security', () => {
       body: JSON.stringify({ plan_id: 'standard', reason: 'Admin verified payment' }),
     });
     assert.equal(grantStd.status, 200);
+    const grantStdBody = (await grantStd.json()) as {
+      data: {
+        invoice?: {
+          id: string;
+          invoice_number: string;
+          plan_name: string;
+          billing_period_end: string;
+          business_details_json: string;
+        } | null;
+      };
+    };
+    assert.ok(grantStdBody.data.invoice?.id, 'Expected auto-generated invoice on plan grant');
+    assert.equal(grantStdBody.data.invoice.plan_name, 'Standard');
+    assert.ok(grantStdBody.data.invoice.billing_period_end, 'Expected expiry date on invoice');
+
+    const pdfRes = await app.request(`/api/v1/admin/invoices/${grantStdBody.data.invoice.id}/pdf`, {
+      headers: { authorization: `Bearer ${adminJwt}` },
+    });
+    assert.equal(pdfRes.status, 200);
+    const pdfBytes = Buffer.from(await pdfRes.arrayBuffer());
+    assert.ok(pdfBytes.subarray(0, 5).toString('utf8') === '%PDF-');
 
     // Customer immediately reads authoritative entitlement -> Standard (15 days), pending_request cleared
     const entStdRes = await app.request('/api/v1/billing/subscription', {

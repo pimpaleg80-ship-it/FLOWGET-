@@ -505,16 +505,30 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
         actorProfileId: actor.profileId,
         reason: parsed.data.reason,
       });
+      let invoice = null;
+      if (entitlement.plan && !entitlement.plan.is_trial && entitlement.subscription) {
+        invoice = await invoices.issueInvoiceForGrant({
+          photographerId: c.req.param('photographerId'),
+          subscriptionId: entitlement.subscription.id,
+          planName: entitlement.plan.name,
+          planSlug: entitlement.plan.slug,
+          retentionDays: entitlement.album_retention_days,
+          amountPaise: entitlement.plan.price_paise,
+          billingPeriodStart: entitlement.subscription.current_period_start,
+          billingPeriodEnd: entitlement.subscription.current_period_end,
+          actorProfileId: actor.profileId,
+        });
+      }
       await writeAuditLog(appCtx, {
         actorProfileId: actor.profileId,
         actorRole: 'admin',
         action: 'admin.customer.plan.assign',
         resourceType: 'photographer',
         resourceId: c.req.param('photographerId'),
-        metadata: { plan_id: parsed.data.plan_id },
+        metadata: { plan_id: parsed.data.plan_id, invoice_id: invoice?.id ?? null },
         ip: getClientIp(c),
       });
-      return c.json({ ok: true, data: { entitlement } });
+      return c.json({ ok: true, data: { entitlement, invoice } });
     } catch (err) {
       return handleErr(c, err);
     }
@@ -658,6 +672,23 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     });
 
     const entitlement = await plans.getEntitlement(phId);
+    let invoice = null;
+    if (parsed.data.mode === 'verify_and_activate' && entitlement.subscription && entitlement.plan) {
+      invoice = await invoices.issueInvoiceForGrant({
+        photographerId: phId,
+        paymentRequestId: paymentId,
+        subscriptionId: entitlement.subscription.id,
+        planName: entitlement.plan.name,
+        planSlug: entitlement.plan.slug,
+        retentionDays: entitlement.album_retention_days,
+        amountPaise,
+        billingPeriodStart: entitlement.subscription.current_period_start,
+        billingPeriodEnd: entitlement.subscription.current_period_end,
+        paymentReference: parsed.data.transaction_ref?.trim() || undefined,
+        paymentMethod: parsed.data.payment_method,
+        actorProfileId: actor.profileId,
+      });
+    }
     return c.json({
       ok: true,
       data: {
@@ -665,6 +696,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
         payment_id: paymentId,
         subscription: subscriptionResult,
         entitlement,
+        invoice,
       },
     });
   });

@@ -103,6 +103,111 @@ export class InvoiceService {
     return created;
   }
 
+  async issueInvoiceForGrant(input: {
+    photographerId: string;
+    paymentRequestId?: string;
+    subscriptionId: string;
+    planName: string;
+    planSlug?: string;
+    retentionDays?: number;
+    amountPaise: number;
+    discountPaise?: number;
+    billingPeriodStart: string;
+    billingPeriodEnd: string;
+    paymentReference?: string;
+    paymentMethod?: string;
+    actorProfileId?: string | null;
+  }): Promise<InvoiceRow> {
+    return this.ctx.db.transaction(async (tx) => {
+      const cust = await tx.get<{ display_name: string | null; email: string }>(
+        `SELECT ph.display_name, pr.email
+           FROM photographers ph
+           JOIN profiles pr ON pr.id = ph.profile_id
+          WHERE ph.id = $1`,
+        [input.photographerId],
+      );
+      const settings = await tx.get<{
+        business_name: string | null;
+        business_address: string | null;
+        tax_label: string | null;
+        upi_id: string | null;
+      }>(`SELECT business_name, business_address, tax_label, upi_id FROM upi_payment_settings LIMIT 1`);
+
+      const now = new Date().toISOString();
+      let paymentReqId = input.paymentRequestId;
+      let payRef = input.paymentReference || `ADM-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+      if (!paymentReqId) {
+        // Ensure a verified payment_request record exists to link the invoice cleanly
+        const latestVerified = await tx.get<{ id: string; payment_ref: string }>(
+          `SELECT id, payment_ref FROM payment_requests
+            WHERE photographer_id = $1 AND subscription_id = $2 AND status = 'VERIFIED'
+            ORDER BY created_at DESC LIMIT 1`,
+          [input.photographerId, input.subscriptionId],
+        );
+        if (latestVerified) {
+          paymentReqId = latestVerified.id;
+          payRef = latestVerified.payment_ref;
+        } else {
+          paymentReqId = crypto.randomUUID();
+          const planRow = await tx.get<{ id: string }>(
+            `SELECT plan_id AS id FROM subscriptions WHERE id = $1`,
+            [input.subscriptionId],
+          );
+          const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+          await tx.run(
+            `INSERT INTO payment_requests
+               (id, payment_ref, photographer_id, plan_id, request_type, base_amount_paise, discount_paise,
+                expected_amount_paise, currency, payee_upi_id, payee_name, upi_uri, status, submitted_utr,
+                payer_note, verified_by, verified_at, subscription_id, expires_at, created_at, updated_at)
+             VALUES ($1,$2,$3,$4,'upgrade',$5,$6,$7,'INR',$8,$9,'manual://admin','VERIFIED',$2,
+                     'Admin plan activation',$10,$11,$12,$13,$11,$11)`,
+            [
+              paymentReqId,
+              payRef,
+              input.photographerId,
+              planRow?.id ?? null,
+              input.amountPaise + (input.discountPaise ?? 0),
+              input.discountPaise ?? 0,
+              input.amountPaise,
+              input.paymentMethod ?? 'Admin Grant',
+              settings?.business_name?.trim() || 'FLUXGET',
+              input.actorProfileId ?? null,
+              now,
+              input.subscriptionId,
+              expiresAt,
+            ],
+          );
+        }
+      }
+
+      return this.createInvoiceForPaymentTx(tx, {
+        paymentRequestId: paymentReqId,
+        photographerId: input.photographerId,
+        planName: input.planName,
+        customerName: cust?.display_name || cust?.email || 'Customer',
+        customerEmail: cust?.email || '',
+        amountPaise: input.amountPaise,
+        discountPaise: input.discountPaise ?? 0,
+        billingPeriodStart: input.billingPeriodStart,
+        billingPeriodEnd: input.billingPeriodEnd,
+        paymentReference: payRef,
+        businessDetails: {
+          business_name: settings?.business_name?.trim() || 'FLUXGET',
+          business_address: settings?.business_address?.trim() || '',
+          tax_label: settings?.tax_label?.trim() || '',
+          payee_upi_id: settings?.upi_id?.trim() || '',
+          ...(input.retentionDays ? { album_retention_days: String(input.retentionDays) } : {}),
+        } as {
+          business_name: string;
+          business_address: string;
+          tax_label: string;
+          payee_upi_id: string;
+        },
+      });
+    });
+  }
+
   async getInvoiceById(invoiceId: string): Promise<InvoiceRow | null> {
     return (await this.ctx.db.get<InvoiceRow>(`SELECT * FROM invoices WHERE id = $1`, [invoiceId])) ?? null;
   }
@@ -138,9 +243,10 @@ export class InvoiceService {
     const ruleColor = rgb(0.88, 0.88, 0.9);
 
     // Header band
+    const companyName = (biz.business_name || 'FLUXGET').trim();
     page.drawRectangle({ x: 0, y: 760, width: 595.28, height: 81.89, color: maroon });
-    page.drawText('FLUXGET', { x: 48, y: 794, size: 22, font: fontBold, color: rgb(1, 1, 1) });
-    page.drawText('PAYMENT RECEIPT / INVOICE', { x: 350, y: 796, size: 12, font: fontBold, color: rgb(1, 1, 1) });
+    page.drawText(companyName.slice(0, 32), { x: 48, y: 794, size: 20, font: fontBold, color: rgb(1, 1, 1) });
+    page.drawText('INVOICE / RECEIPT', { x: 410, y: 796, size: 12, font: fontBold, color: rgb(1, 1, 1) });
 
     let y = 720;
     const drawLine = (label: string, value: string, xLabel = 48, xVal = 200) => {
@@ -152,7 +258,7 @@ export class InvoiceService {
     drawLine('Invoice Number', invoice.invoice_number);
     drawLine('Issued Date', invoice.issued_at.slice(0, 10));
     drawLine('Payment Reference', invoice.payment_reference);
-    drawLine('Issuer', biz.business_name || 'FLUXGET Studio SaaS');
+    drawLine('Company', companyName);
     if (biz.business_address) drawLine('Address', biz.business_address);
     if (biz.tax_label) drawLine('Tax Registration', biz.tax_label);
 
@@ -166,6 +272,10 @@ export class InvoiceService {
       'Billing Period',
       `${invoice.billing_period_start.slice(0, 10)} to ${invoice.billing_period_end.slice(0, 10)}`,
     );
+    drawLine('Plan Expiry Date', invoice.billing_period_end.slice(0, 10));
+    if (biz.album_retention_days) {
+      drawLine('Album Retention', `${biz.album_retention_days} days per published album`);
+    }
 
     y -= 10;
     page.drawLine({ start: { x: 48, y }, end: { x: 547, y }, thickness: 1, color: ruleColor });
@@ -179,12 +289,23 @@ export class InvoiceService {
     if (Number(invoice.discount_paise) > 0) {
       drawLine('Coupon Discount', `- INR ${discountInr}`);
     }
-    page.drawText('Total Paid (Verified Bank Credit)', { x: 48, y, size: 11, font: fontBold, color: maroon });
+    page.drawText('Total Paid (Verified)', { x: 48, y, size: 11, font: fontBold, color: maroon });
     page.drawText(`INR ${paidInr}`, { x: 240, y, size: 13, font: fontBold, color: maroon });
 
+    const termsY = 112;
+    page.drawLine({ start: { x: 48, y: termsY + 14 }, end: { x: 547, y: termsY + 14 }, thickness: 0.75, color: ruleColor });
+    page.drawText('Terms & Conditions:', { x: 48, y: termsY, size: 8, font: fontBold, color: muted });
     page.drawText(
-      'Payment verified against bank statement / settlement reference. Computer-generated receipt.',
-      { x: 48, y: 56, size: 9, font: fontRegular, color: muted },
+      '1. Subscription is active only for the billing period and expiry date shown above (no auto-renewal).',
+      { x: 48, y: termsY - 12, size: 7.5, font: fontRegular, color: muted },
+    );
+    page.drawText(
+      '2. Published galleries remain accessible for your plan retention window; Google Drive originals are never deleted on expiry.',
+      { x: 48, y: termsY - 23, size: 7.5, font: fontRegular, color: muted },
+    );
+    page.drawText(
+      `3. Computer-generated invoice issued by ${companyName}. Fees are non-transferable unless refunded per policy.`,
+      { x: 48, y: termsY - 34, size: 7.5, font: fontRegular, color: muted },
     );
 
     return pdf.save();

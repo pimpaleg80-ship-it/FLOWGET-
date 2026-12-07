@@ -183,9 +183,20 @@ class GeminiService:
                     chunks.append((piece, tokens))
             return chunks
 
-        streamed = await asyncio.wait_for(
-            asyncio.to_thread(_collect_stream),
-            timeout=self.settings.gemini_timeout_seconds,
-        )
-        for piece, tokens in streamed:
-            yield piece, tokens
+        try:
+            streamed = await asyncio.wait_for(
+                asyncio.to_thread(_collect_stream),
+                timeout=self.settings.gemini_timeout_seconds,
+            )
+            if not streamed:
+                raise RuntimeError("Empty stream")
+            for piece, tokens in streamed:
+                yield piece, tokens
+        except Exception as exc:
+            logger.warning("Stream fallback to generate_reply: %s", exc)
+            text, tokens = await self.generate_reply(
+                query=query,
+                knowledge_chunks=knowledge_chunks,
+                history=history,
+            )
+            yield text, tokens

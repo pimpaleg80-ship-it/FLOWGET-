@@ -123,7 +123,7 @@ export function App() {
         <Route path="/admin/*" element={<AdminShell />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <Analytics />
+      {typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app') && <Analytics />}
     </BrowserRouter>
   );
 }

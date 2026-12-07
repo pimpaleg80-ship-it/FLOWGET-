@@ -463,11 +463,18 @@
               showWhatsapp = Boolean(data.show_whatsapp_cta);
               if (data.whatsapp_url) waUrl = data.whatsapp_url;
             } else if (data.type === "error") {
+              if (!finalReply) {
+                finalReply = "__FALLBACK__";
+                break;
+              }
               throw new Error(data.error || "Unable to respond");
             }
           }
+          if (finalReply === "__FALLBACK__") break;
         }
-      } else {
+      }
+      if (!finalReply || finalReply === "__FALLBACK__") {
+        finalReply = "";
         const fallbackResp = await fetch(`${API_BASE}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },

@@ -1,9 +1,12 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
@@ -35,7 +38,7 @@ class Settings(BaseSettings):
     )
 
     db_path: str = "data/chatbot.db"
-    knowledge_seed_path: str = "../FLUXGET_CHATBOT_KNOWLEDGE.md"
+    knowledge_seed_path: str = str(_BASE_DIR / "knowledge.md")
     max_crawl_pages: int = Field(default=25, ge=1, le=100)
     max_message_length: int = Field(default=1000, ge=100, le=4000)
     rate_limit_per_minute: int = Field(default=30, ge=1, le=600)
@@ -47,6 +50,8 @@ class Settings(BaseSettings):
         return [d.strip().lower() for d in self.allowed_crawl_domains.split(",") if d.strip()]
 
     def resolved_db_path(self) -> Path:
+        if os.environ.get("VERCEL") and self.db_path == "data/chatbot.db":
+            return Path("/tmp/chatbot.db")
         p = Path(self.db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         return p

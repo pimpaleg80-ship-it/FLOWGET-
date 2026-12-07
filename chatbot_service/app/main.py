@@ -81,6 +81,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     if _STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
+    @app.middleware("http")
+    async def strip_chatbot_prefix(request: Request, call_next):
+        path = request.scope.get("path", "")
+        if path == "/chatbot-api" or path.startswith("/chatbot-api/"):
+            stripped = path[len("/chatbot-api"):] or "/"
+            request.scope["path"] = stripped
+            if "raw_path" in request.scope:
+                request.scope["raw_path"] = stripped.encode("utf-8")
+        return await call_next(request)
+
     def _client_ip(request: Request) -> str:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:

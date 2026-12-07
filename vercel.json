@@ -37,9 +37,20 @@
       "root": "face_service",
       "framework": "fastapi",
       "entrypoint": "main:app"
+    },
+    "chatbot_service": {
+      "root": "chatbot_service",
+      "framework": "fastapi",
+      "entrypoint": "main:app"
     }
   },
   "rewrites": [
+    {
+      "source": "/chatbot-api/(.*)",
+      "destination": {
+        "service": "chatbot_service"
+      }
+    },
     {
       "source": "/api/(.*)",
       "destination": {

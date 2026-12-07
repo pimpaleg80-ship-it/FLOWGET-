@@ -125,6 +125,14 @@ def test_rate_limit_and_widget_serving(tmp_path: Path):
     assert widget_resp.status_code == 200
     assert "FLUXGET Assistant" in widget_resp.text
 
+    prefixed_health = client.get("/chatbot-api/api/health")
+    assert prefixed_health.status_code == 200
+    assert prefixed_health.json()["status"] == "ok"
+
+    prefixed_widget = client.get("/chatbot-api/static/widget.js")
+    assert prefixed_widget.status_code == 200
+    assert "FLUXGET Assistant" in prefixed_widget.text
+
     async def fake_reply(self, *, query, knowledge_chunks, history):
         return ("FLUXGET is ready.", 10)
 

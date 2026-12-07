@@ -66,12 +66,13 @@ function RouteSync() {
 
 export function App() {
   useEffect(() => {
-    const chatbotApiUrl = (import.meta.env.VITE_CHATBOT_API_URL as string | undefined)?.trim();
-    if (!chatbotApiUrl || document.querySelector('script[data-fluxget-chatbot="1"]')) return;
+    const rawUrl = (import.meta.env.VITE_CHATBOT_API_URL as string | undefined)?.trim();
+    const chatbotApiUrl = (rawUrl || '/chatbot-api').replace(/\/+$/, '');
+    if (document.querySelector('script[data-fluxget-chatbot="1"]')) return;
     const s = document.createElement('script');
-    s.src = `${chatbotApiUrl.replace(/\/+$/, '')}/static/widget.js`;
+    s.src = `${chatbotApiUrl}/static/widget.js`;
     s.dataset.fluxgetChatbot = '1';
-    s.dataset.apiUrl = chatbotApiUrl.replace(/\/+$/, '');
+    s.dataset.apiUrl = chatbotApiUrl;
     s.dataset.whatsapp = (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || '919322616210';
     s.defer = true;
     document.body.appendChild(s);

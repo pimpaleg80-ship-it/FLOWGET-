@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, Search, ShieldCheck, Upload } from 'lucide-react';
 import { sizeOf } from '../../shared/utils/format.ts';
+import { broadcastSubscriptionSync } from '../../studio/services/billingService.ts';
 import { saasAdminApi, type AdminSectionId } from '../services/saasAdminApi.ts';
 
 function inrFromPaise(paise: unknown): string {
@@ -20,7 +21,23 @@ export function SaasAdminPanels({
 
   // Interactive form states
   const [searchQ, setSearchQ] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('all');
+  const [customerPage, setCustomerPage] = useState(0);
   const [customerDetail, setCustomerDetail] = useState<Record<string, unknown> | null>(null);
+  const [activationForm, setActivationForm] = useState<{
+    photographer_id: string;
+    customer_label: string;
+    request_id?: string;
+    plan_id: string;
+    amount_inr: string;
+    payment_method: 'UPI' | 'Bank Transfer' | 'Cash' | 'Other';
+    transaction_ref: string;
+    payment_date: string;
+    admin_note: string;
+    override_reason: string;
+  } | null>(null);
+  const [activationBusy, setActivationBusy] = useState(false);
+  const [nowMs] = useState(() => Date.now());
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [newUserForm, setNewUserForm] = useState({ full_name: '', email: '', password: '', plan_id: '' });
   const [assignPlanPick, setAssignPlanPick] = useState<Record<string, string>>({});
@@ -36,7 +53,6 @@ export function SaasAdminPanels({
   });
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [editPlanForm, setEditPlanForm] = useState({ price_inr: '', duration_days: '', event_limit: '', media_limit: '' });
-  const [bankRefInput, setBankRefInput] = useState<Record<string, string>>({});
   const [rejectReasonInput, setRejectReasonInput] = useState<Record<string, string>>({});
   const [manualTxn, setManualTxn] = useState({ bank_reference: '', utr: '', amount_inr: '', txn_date: new Date().toISOString().slice(0, 10), narration: '' });
   const [csvText, setCsvText] = useState('');
@@ -58,13 +74,19 @@ export function SaasAdminPanels({
   const fetchSection = useCallback(async (): Promise<Record<string, unknown>> => {
     if (section === 'overview') return saasAdminApi.getOverview();
     if (section === 'revenue') return saasAdminApi.getRevenue();
-    if (section === 'payments') return saasAdminApi.getPayments();
+    if (section === 'payments') {
+      const [pay, pl] = await Promise.all([saasAdminApi.getPayments(), saasAdminApi.getPlans()]);
+      return { items: pay.items, plans: pl.items };
+    }
     if (section === 'payment-reconciliation') return saasAdminApi.getReconciliation();
     if (section === 'subscriptions') return saasAdminApi.getSubscriptions();
     if (section === 'plans') return saasAdminApi.getPlans();
     if (section === 'customers') {
-      const [custs, pl] = await Promise.all([saasAdminApi.getCustomers(searchQ), saasAdminApi.getPlans()]);
-      return { items: custs.items, plans: pl.items };
+      const [custs, pl] = await Promise.all([
+        saasAdminApi.getCustomers(searchQ, customerFilter, 25, customerPage * 25),
+        saasAdminApi.getPlans(),
+      ]);
+      return { items: custs.items, total: custs.total ?? custs.items.length, plans: pl.items };
     }
     if (section === 'storage') return saasAdminApi.getStorage();
     if (section === 'coupons') return saasAdminApi.getCoupons();
@@ -72,7 +94,7 @@ export function SaasAdminPanels({
     if (section === 'refunds') return saasAdminApi.getRefunds();
     if (section === 'payment-settings') return saasAdminApi.getPaymentSettings();
     return saasAdminApi.getAuditLogs();
-  }, [section, searchQ]);
+  }, [section, searchQ, customerFilter, customerPage]);
 
   const applySectionData = useCallback(
     (res: Record<string, unknown>) => {
@@ -142,16 +164,16 @@ export function SaasAdminPanels({
 
   if (section === 'overview') {
     const cards = [
-      ['Registered Customers', String(data.registered_customers ?? 0)],
-      ['Active Subscriptions', String(data.active_subscriptions ?? 0)],
-      ['Active Trials', String(data.active_trials ?? 0)],
-      ['Expired Subs', String(data.expired_subscriptions ?? 0)],
-      ['Total Events', String(data.total_events ?? 0)],
-      ['Total Media', String(data.total_photographs ?? 0)],
-      ['Total Storage', sizeOf(Number(data.total_storage_bytes ?? 0) / (1024 * 1024))],
-      ['Pending UPI Checks', String(data.pending_payment_verifications ?? 0)],
-      ['Verified Payments', String(data.verified_payments ?? 0)],
-      ['Refunds Pending', String(data.refunds_pending ?? 0)],
+      ['Total Customers', String(data.registered_customers ?? 0)],
+      ['Active Free Trials', String(data.active_trials ?? 0)],
+      ['Expired Trials', String(data.expired_subscriptions ?? 0)],
+      ['Active Paid Plans', String(data.active_subscriptions ?? 0)],
+      ['Mini Subscribers', String(data.mini_subscribers ?? 0)],
+      ['Standard Subscribers', String(data.standard_subscribers ?? 0)],
+      ['Premium Subscribers', String(data.premium_subscribers ?? 0)],
+      ['Expiring Soon (5d)', String(data.expiring_soon ?? 0)],
+      ['Pending Plan Requests', String(data.pending_plan_requests ?? data.pending_payment_verifications ?? 0)],
+      ['Active Accounts', String(data.total_active_customers ?? data.registered_customers ?? 0)],
     ];
     const recent = (data.recent_activities as Array<Record<string, unknown>>) ?? [];
     return (
@@ -166,7 +188,7 @@ export function SaasAdminPanels({
         </div>
         <div className="fx-pane p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[15px] font-bold">Recent Audit Activities</h2>
+            <h2 className="text-[15px] font-bold">Recent Business Activity</h2>
             <button type="button" onClick={() => void load()} className="fx-btn fx-sm inline-flex items-center gap-1">
               <RefreshCw size={13} /> Refresh
             </button>
@@ -174,7 +196,7 @@ export function SaasAdminPanels({
           <div className="grid gap-2 text-[12.5px]">
             {recent.map((r) => (
               <div key={String(r.id)} className="flex flex-wrap justify-between gap-2 border-b pb-1.5" style={{ borderColor: 'var(--line)' }}>
-                <span><strong>{String(r.action)}</strong> · {String(r.actor_email || r.actor_role)}</span>
+                <span><strong className="capitalize">{String(r.action).replace(/\./g, ' ')}</strong> · {String(r.actor_email || r.actor_role)}</span>
                 <span className="fx-m">{String(r.created_at).slice(0, 19).replace('T', ' ')}</span>
               </div>
             ))}
@@ -245,86 +267,232 @@ export function SaasAdminPanels({
 
   if (section === 'payments') {
     const items = (data.items as Array<Record<string, unknown>>) ?? [];
+    const statusLabel = (s: string) => {
+      if (s === 'PENDING_PAYMENT') return 'Awaiting Payment';
+      if (s === 'UNDER_REVIEW' || s === 'SUBMITTED_FOR_VERIFICATION') return 'Payment Received';
+      if (s === 'VERIFIED' || s === 'PAID') return 'Activated';
+      if (s === 'REJECTED') return 'Rejected';
+      if (s === 'CANCELLED') return 'Cancelled';
+      return s;
+    };
+    const submitActivation = (mode: 'payment_received' | 'verify_and_activate') => {
+      if (!activationForm || activationBusy) return;
+      setActivationBusy(true);
+      void saasAdminApi
+        .activateCustomerPlan(activationForm.photographer_id, {
+          plan_id: activationForm.plan_id,
+          amount_inr: Number(activationForm.amount_inr || 0),
+          payment_method: activationForm.payment_method,
+          transaction_ref: activationForm.transaction_ref.trim() || undefined,
+          payment_date: activationForm.payment_date,
+          admin_note: activationForm.admin_note.trim() || undefined,
+          override_reason: activationForm.override_reason.trim() || undefined,
+          request_id: activationForm.request_id,
+          mode,
+        })
+        .then((res) => {
+          const ent = (res as { entitlement?: { plan?: { name?: string }; subscription?: { status?: string } } })?.entitlement;
+          if (mode === 'verify_and_activate') {
+            if (!ent?.plan || ent.subscription?.status !== 'ACTIVE') {
+              onToast('The plan could not be activated. No subscription changes were made.');
+              return;
+            }
+            broadcastSubscriptionSync();
+            onToast(`${ent.plan.name ?? 'Selected'} plan activated successfully.`);
+          } else {
+            onToast('Saved as Payment Received (awaiting activation).');
+          }
+          setActivationForm(null);
+          void load();
+        })
+        .catch(() => onToast('The plan could not be activated. No subscription changes were made.'))
+        .finally(() => setActivationBusy(false));
+    };
+
     return (
-      <div className="fx-pane p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[16px] font-bold">UPI Payment Requests Queue</h2>
-          <button type="button" onClick={() => void load()} className="fx-btn fx-sm">Refresh</button>
-        </div>
-        <div className="grid gap-3">
-          {items.map((p) => {
-            const id = String(p.id);
-            const canReview = p.status === 'SUBMITTED_FOR_VERIFICATION' || p.status === 'UNDER_REVIEW';
-            return (
-              <div key={id} className="rounded-xl border p-3 text-[13px]" style={{ borderColor: 'var(--line)' }}>
-                <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                  <span>{String(p.payment_ref)} · {String(p.customer_name || p.customer_email)} · {String(p.plan_name)}</span>
-                  <span>{inrFromPaise(p.expected_amount_paise)} · [{String(p.status)}]</span>
-                </div>
-                <div className="fx-m mt-1 text-[12px]">
-                  Submitted UTR: <strong>{String(p.submitted_utr || '—')}</strong> · Bank Ref: {String(p.bank_reference || '—')}
-                </div>
-                {canReview && (
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <input
-                      type="text"
-                      placeholder="Verified bank ref / UTR"
-                      value={bankRefInput[id] ?? String(p.submitted_utr || '')}
-                      onChange={(e) => setBankRefInput((prev) => ({ ...prev, [id]: e.target.value }))}
-                      className="fx-in !w-48 !py-1.5 !text-[12.5px]"
-                    />
-                    <button
-                      type="button"
-                      className="fx-btn fx-sm"
-                      onClick={() =>
-                        void saasAdminApi
-                          .approvePayment(id, { bank_reference: (bankRefInput[id] ?? String(p.submitted_utr || '')).trim() })
-                          .then(() => { onToast('Payment verified & subscription activated'); void load(); })
-                          .catch((err) => onToast(err instanceof Error ? err.message : 'Approval failed'))
-                      }
-                    >
-                      Approve & Activate
-                    </button>
-                    <input
-                      type="text"
-                      placeholder="Rejection reason"
-                      value={rejectReasonInput[id] ?? ''}
-                      onChange={(e) => setRejectReasonInput((prev) => ({ ...prev, [id]: e.target.value }))}
-                      className="fx-in !w-44 !py-1.5 !text-[12.5px]"
-                    />
-                    <button
-                      type="button"
-                      className="fx-btn fx-sm"
-                      onClick={() =>
-                        void saasAdminApi
-                          .rejectPayment(id, rejectReasonInput[id] || 'Bank credit not found')
-                          .then(() => { onToast('Payment rejected'); void load(); })
-                          .catch((err) => onToast(err instanceof Error ? err.message : 'Reject failed'))
-                      }
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
-                {p.status === 'PAID' && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="fx-btn fx-sm"
-                      onClick={() =>
-                        void saasAdminApi
-                          .createRefund(id, 'Admin initiated refund')
-                          .then(() => { onToast('Refund marked REFUND_PENDING'); void load(); })
-                          .catch((err) => onToast(err instanceof Error ? err.message : 'Refund failed'))
-                      }
-                    >
-                      Initiate Refund
-                    </button>
-                  </div>
-                )}
+      <div className="grid gap-4">
+        {activationForm && (
+          <div className="fx-pane grid gap-3 p-5">
+            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--line)' }}>
+              <div>
+                <h3 className="text-[15px] font-bold">Manual Payment &amp; Plan Activation</h3>
+                <div className="fx-m text-[12px]">Customer: {activationForm.customer_label}</div>
               </div>
-            );
-          })}
+              <button type="button" className="fx-btn fx-sm" onClick={() => setActivationForm(null)}>Close</button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Selected Plan</span>
+                <select
+                  className="fx-in"
+                  value={activationForm.plan_id}
+                  onChange={(e) => {
+                    const nextSlug = e.target.value;
+                    const defaultAmt = nextSlug === 'mini-monthly' ? '199' : nextSlug === 'standard-monthly' ? '399' : '599';
+                    setActivationForm((f) => (f ? { ...f, plan_id: nextSlug, amount_inr: defaultAmt } : f));
+                  }}
+                >
+                  <option value="mini-monthly">Mini — ₹199/month (7d retention)</option>
+                  <option value="standard-monthly">Standard — ₹399/month (15d retention)</option>
+                  <option value="premium-monthly">Premium — ₹599/month (30d retention)</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Amount Received (₹)</span>
+                <input
+                  type="number"
+                  min="0"
+                  className="fx-in"
+                  value={activationForm.amount_inr}
+                  onChange={(e) => setActivationForm((f) => (f ? { ...f, amount_inr: e.target.value } : f))}
+                />
+              </label>
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Payment Method</span>
+                <select
+                  className="fx-in"
+                  value={activationForm.payment_method}
+                  onChange={(e) =>
+                    setActivationForm((f) =>
+                      f ? { ...f, payment_method: e.target.value as 'UPI' | 'Bank Transfer' | 'Cash' | 'Other' } : f,
+                    )
+                  }
+                >
+                  <option value="UPI">UPI</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Transaction Reference</span>
+                <input
+                  className="fx-in"
+                  placeholder="Optional for cash"
+                  value={activationForm.transaction_ref}
+                  onChange={(e) => setActivationForm((f) => (f ? { ...f, transaction_ref: e.target.value } : f))}
+                />
+              </label>
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Payment Date</span>
+                <input
+                  type="date"
+                  className="fx-in"
+                  value={activationForm.payment_date}
+                  onChange={(e) => setActivationForm((f) => (f ? { ...f, payment_date: e.target.value } : f))}
+                />
+              </label>
+              <label className="grid gap-1 text-[12px]">
+                <span className="font-semibold">Override Reason (if custom amount)</span>
+                <input
+                  className="fx-in"
+                  placeholder="Optional discount / override note"
+                  value={activationForm.override_reason}
+                  onChange={(e) => setActivationForm((f) => (f ? { ...f, override_reason: e.target.value } : f))}
+                />
+              </label>
+            </div>
+            <label className="grid gap-1 text-[12px]">
+              <span className="font-semibold">Admin Note</span>
+              <input
+                className="fx-in"
+                placeholder="Internal note for payment verification"
+                value={activationForm.admin_note}
+                onChange={(e) => setActivationForm((f) => (f ? { ...f, admin_note: e.target.value } : f))}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={activationBusy}
+                onClick={() => submitActivation('payment_received')}
+                className="fx-btn"
+              >
+                Save as Payment Received
+              </button>
+              <button
+                type="button"
+                disabled={activationBusy}
+                onClick={() => submitActivation('verify_and_activate')}
+                className="fx-btn"
+                style={{ background: '#790D32', borderColor: '#790D32', color: '#FFFFFF' }}
+              >
+                {activationBusy ? 'Activating…' : 'Verify Payment & Activate Plan'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="fx-pane p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-[16px] font-bold">Plan Requests &amp; Payments</h2>
+            <button type="button" onClick={() => void load()} className="fx-btn fx-sm">Refresh</button>
+          </div>
+          <div className="grid gap-3">
+            {items.map((p) => {
+              const id = String(p.id);
+              const statusStr = String(p.status);
+              const canActivate = statusStr === 'PENDING_PAYMENT' || statusStr === 'SUBMITTED_FOR_VERIFICATION' || statusStr === 'UNDER_REVIEW';
+              return (
+                <div key={id} className="rounded-xl border p-3 text-[13px]" style={{ borderColor: 'var(--line)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                    <span>{String(p.customer_name || p.customer_email || 'Customer')} ({String(p.customer_email || '')}) · {String(p.plan_name || 'Plan')}</span>
+                    <span>{inrFromPaise(p.expected_amount_paise)} · {statusLabel(statusStr)}</span>
+                  </div>
+                  <div className="fx-m mt-1 text-[12px]">
+                    Ref: <strong>{String(p.payment_ref)}</strong> · Requested: {String(p.created_at).slice(0, 10)} · Txn Ref: <strong>{String(p.submitted_utr || '—')}</strong>
+                  </div>
+                  {canActivate && (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="fx-btn fx-sm"
+                        style={{ background: '#790D32', borderColor: '#790D32', color: '#FFFFFF' }}
+                        onClick={() =>
+                          setActivationForm({
+                            photographer_id: String(p.photographer_id),
+                            customer_label: `${String(p.customer_name || '')} (${String(p.customer_email || '')})`,
+                            request_id: id,
+                            plan_id: String(p.plan_id || 'standard-monthly'),
+                            amount_inr: String(Math.round(Number(p.expected_amount_paise || 39900) / 100)),
+                            payment_method: 'UPI',
+                            transaction_ref: String(p.submitted_utr || ''),
+                            payment_date: new Date().toISOString().slice(0, 10),
+                            admin_note: '',
+                            override_reason: '',
+                          })
+                        }
+                      >
+                        Activate Plan
+                      </button>
+                      <input
+                        type="text"
+                        placeholder="Rejection reason"
+                        value={rejectReasonInput[id] ?? ''}
+                        onChange={(e) => setRejectReasonInput((prev) => ({ ...prev, [id]: e.target.value }))}
+                        className="fx-in !w-44 !py-1.5 !text-[12.5px]"
+                      />
+                      <button
+                        type="button"
+                        className="fx-btn fx-sm"
+                        onClick={() =>
+                          void saasAdminApi
+                            .rejectPayment(id, rejectReasonInput[id] || 'Payment not verified')
+                            .then(() => { onToast('Plan request rejected'); void load(); })
+                            .catch((err) => onToast(err instanceof Error ? err.message : 'Could not reject request'))
+                        }
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {items.length === 0 && (
+              <p className="fx-m text-[13px]">No plan requests or payments recorded yet.</p>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -528,11 +696,51 @@ export function SaasAdminPanels({
             <button type="submit" className="fx-btn">Create User</button>
           </div>
         </form>
-        <div className="fx-pane flex flex-wrap gap-2 p-3">
-          <input className="fx-in flex-1" placeholder="Search customers by name or email…" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
-          <button type="button" onClick={() => void load()} className="fx-btn inline-flex items-center gap-1.5">
-            <Search size={14} /> Search
-          </button>
+        <div className="fx-pane grid gap-3 p-3">
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="fx-in flex-1"
+              placeholder="Search customers by name or email…"
+              value={searchQ}
+              onChange={(e) => {
+                setSearchQ(e.target.value);
+                setCustomerPage(0);
+              }}
+            />
+            <button type="button" onClick={() => void load()} className="fx-btn inline-flex items-center gap-1.5">
+              <Search size={14} /> Search
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['all', 'All'],
+              ['trial_active', 'Trial Active'],
+              ['trial_expired', 'Trial Expired'],
+              ['mini', 'Mini'],
+              ['standard', 'Standard'],
+              ['premium', 'Premium'],
+              ['payment_pending', 'Payment Pending'],
+              ['expiring_soon', 'Expiring Soon'],
+              ['inactive', 'Inactive'],
+            ].map(([fid, flabel]) => (
+              <button
+                key={fid}
+                type="button"
+                onClick={() => {
+                  setCustomerFilter(fid);
+                  setCustomerPage(0);
+                }}
+                className="fx-btn fx-sm"
+                style={
+                  customerFilter === fid
+                    ? { background: '#790D32', borderColor: '#790D32', color: '#FFFFFF' }
+                    : undefined
+                }
+              >
+                {flabel}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="fx-pane grid gap-2 p-4 text-[13px]">
           {items.map((c) => {
@@ -541,7 +749,12 @@ export function SaasAdminPanels({
             return (
               <div key={cid} className="flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--line)' }}>
                 <div>
-                  <strong>{String(c.display_name)}</strong> ({String(c.email)}) · {String(c.plan_name || 'No plan')} [{String(c.subscription_status || 'none')}] · Drive: {String(c.drive_status || 'not connected')} · Events: {String(c.event_count)} · {sizeOf(Number(c.storage_bytes || 0) / (1024 * 1024))}
+                  <strong>{String(c.display_name || c.full_name || 'Customer')}</strong> ({String(c.email)})
+                  <div className="fx-m text-[12px]">
+                    Plan: <strong>{String(c.plan_name || 'None')}</strong> [{String(c.subscription_status || 'none')}]
+                    {c.current_period_end ? ` · Expires ${String(c.current_period_end).slice(0, 10)}` : ''}
+                    {` · Albums: ${String(c.event_count ?? 0)} · Joined: ${String(c.created_at ?? '').slice(0, 10)}`}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
@@ -563,15 +776,21 @@ export function SaasAdminPanels({
                       onClick={() =>
                         void saasAdminApi
                           .assignCustomerPlan(cid, selectedPlanId)
-                          .then(() => {
-                            onToast('Plan granted');
+                          .then((res) => {
+                            const ent = (res as { entitlement?: { plan?: { name?: string }; subscription?: { status?: string } } })?.entitlement;
+                            if (!ent?.plan || (ent.subscription?.status !== 'ACTIVE' && ent.subscription?.status !== 'TRIAL')) {
+                              onToast('The plan could not be activated. No subscription changes were made.');
+                              return;
+                            }
+                            broadcastSubscriptionSync();
+                            onToast(`${ent.plan.name ?? 'Selected'} plan activated successfully.`);
                             setAssignPlanPick((p) => ({ ...p, [cid]: '' }));
                             void load();
                           })
-                          .catch((err) => onToast(err instanceof Error ? err.message : 'Plan grant failed'))
+                          .catch(() => onToast('The plan could not be activated. No subscription changes were made.'))
                       }
                     >
-                      Grant Plan
+                      Apply
                     </button>
                   )}
                   <button type="button" className="fx-btn fx-sm" onClick={() => void saasAdminApi.getCustomerDetail(cid).then(setCustomerDetail)}>Details</button>
@@ -581,10 +800,11 @@ export function SaasAdminPanels({
                     onClick={() =>
                       void saasAdminApi
                         .setCustomerStatus(cid, c.status === 'active' ? 'suspended' : 'active', 'Admin console toggle')
-                        .then(() => { onToast(c.status === 'active' ? 'Access suspended' : 'Access granted'); void load(); })
+                        .then(() => { onToast(c.status === 'active' ? 'Account suspended' : 'Account restored'); void load(); })
+                        .catch((err) => onToast(err instanceof Error ? err.message : 'Status update failed'))
                     }
                   >
-                    {c.status === 'active' ? 'Suspend' : 'Grant Access'}
+                    {c.status === 'active' ? 'Suspend' : 'Restore'}
                   </button>
                   {confirmDeleteUserId === cid ? (
                     <>
@@ -600,10 +820,10 @@ export function SaasAdminPanels({
                               if ((customerDetail?.customer as Record<string, unknown> | undefined)?.id === cid) {
                                 setCustomerDetail(null);
                               }
-                              onToast('User deleted');
+                              onToast('Customer removed');
                               void load();
                             })
-                            .catch((err) => onToast(err instanceof Error ? err.message : 'Delete failed'))
+                            .catch((err) => onToast(err instanceof Error ? err.message : 'Could not remove customer'))
                         }
                       >
                         Confirm Delete
@@ -619,31 +839,122 @@ export function SaasAdminPanels({
               </div>
             );
           })}
+          {items.length === 0 && (
+            <p className="fx-m text-[13px]">No customers match the current search or filter.</p>
+          )}
+          <div className="mt-2 flex items-center justify-between text-[12px]">
+            <span className="fx-m">Showing {items.length} of {String(data.total ?? items.length)} customers</span>
+            <div className="flex gap-2">
+              <button type="button" disabled={customerPage === 0} onClick={() => setCustomerPage((p) => Math.max(0, p - 1))} className="fx-btn fx-sm disabled:opacity-40">
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={(customerPage + 1) * 25 >= Number(data.total ?? items.length)}
+                onClick={() => setCustomerPage((p) => p + 1)}
+                className="fx-btn fx-sm disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
         {customerDetail && (() => {
           const cust = (customerDetail.customer as Record<string, unknown>) ?? {};
+          const custId = String(cust.id ?? '');
           const ent = (customerDetail.entitlement as Record<string, unknown>) ?? {};
+          const sub = (ent.subscription as Record<string, unknown>) ?? null;
           const plan = (ent.plan as Record<string, unknown>) ?? null;
           const usage = (ent.usage as Record<string, unknown>) ?? {};
           const payments = (customerDetail.payments as Array<Record<string, unknown>>) ?? [];
+          const endMs = sub?.current_period_end ? Date.parse(String(sub.current_period_end)) : NaN;
+          const remDays = Number.isFinite(endMs) ? Math.max(0, Math.ceil((endMs - nowMs) / 86_400_000)) : null;
+
           return (
-            <div className="fx-pane grid gap-3 p-4 text-[13px]">
+            <div className="fx-pane grid gap-4 p-5 text-[13px]">
               <div className="flex items-center justify-between border-b pb-2 font-bold" style={{ borderColor: 'var(--line)' }}>
-                <span>{String(cust.display_name || cust.email || 'User')}</span>
+                <span>Customer Profile · {String(cust.display_name || cust.email || 'User')}</span>
                 <button type="button" className="text-[12px] underline" onClick={() => setCustomerDetail(null)}>Close</button>
               </div>
-              <div className="grid gap-2 sm:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-4">
                 <div><div className="fx-m text-[11px]">Email</div><div>{String(cust.email || '—')}</div></div>
                 <div><div className="fx-m text-[11px]">Account Status</div><div className="capitalize">{String(cust.status || '—')}</div></div>
-                <div><div className="fx-m text-[11px]">Current Plan</div><div>{plan ? String(plan.name) : 'No active plan'}</div></div>
-                <div><div className="fx-m text-[11px]">Albums / Storage</div><div>{String(usage.events_total ?? 0)} albums · {sizeOf(Number(usage.storage_bytes || 0) / (1024 * 1024))}</div></div>
+                <div><div className="fx-m text-[11px]">Joined</div><div>{String(cust.created_at || '').slice(0, 10) || '—'}</div></div>
+                <div><div className="fx-m text-[11px]">Google Drive</div><div>{String(cust.drive_status || 'not connected')}</div></div>
+
+                <div><div className="fx-m text-[11px]">Current Plan</div><div>{plan ? String(plan.name) : 'None'}</div></div>
+                <div><div className="fx-m text-[11px]">Subscription Status</div><div>{sub ? String(sub.status) : 'None'}</div></div>
+                <div><div className="fx-m text-[11px]">Activated / Period End</div><div>{sub?.current_period_end ? `${String(sub.started_at || '').slice(0, 10)} → ${String(sub.current_period_end).slice(0, 10)} (${remDays ?? 0}d left)` : '—'}</div></div>
+                <div><div className="fx-m text-[11px]">Album Retention</div><div>{ent.album_retention_days ? `${String(ent.album_retention_days)} days` : '—'}</div></div>
+                <div><div className="fx-m text-[11px]">Payment Status</div><div>{payments[0] ? String(payments[0].status) : 'No payment record'}</div></div>
+                <div><div className="fx-m text-[11px]">Usage</div><div>{String(usage.events_total ?? 0)} albums · {String(usage.media_count ?? 0)} media</div></div>
               </div>
+
+              <div className="flex flex-wrap gap-2 border-t pt-3" style={{ borderColor: 'var(--line)' }}>
+                {['mini-monthly', 'standard-monthly', 'premium-monthly'].map((slug) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    className="fx-btn fx-sm"
+                    onClick={() =>
+                      void saasAdminApi
+                        .assignCustomerPlan(custId, slug, `Admin activated ${slug}`)
+                        .then((res) => {
+                          const updatedEnt = (res as { entitlement?: { plan?: { name?: string }; subscription?: { status?: string } } })?.entitlement;
+                          if (!updatedEnt?.plan || updatedEnt.subscription?.status !== 'ACTIVE') {
+                            onToast('The plan could not be activated. No subscription changes were made.');
+                            return;
+                          }
+                          broadcastSubscriptionSync();
+                          onToast(`${updatedEnt.plan.name ?? 'Selected'} plan activated successfully.`);
+                          void saasAdminApi.getCustomerDetail(custId).then(setCustomerDetail);
+                          void load();
+                        })
+                        .catch(() => onToast('The plan could not be activated. No subscription changes were made.'))
+                    }
+                  >
+                    Activate {slug.replace('-monthly', '').replace(/^./, (ch) => ch.toUpperCase())}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="fx-btn fx-sm"
+                  onClick={() =>
+                    void saasAdminApi
+                      .setCustomerStatus(custId, cust.status === 'active' ? 'suspended' : 'active', 'Admin detail action')
+                      .then(() => {
+                        onToast(cust.status === 'active' ? 'Account suspended' : 'Account restored');
+                        void saasAdminApi.getCustomerDetail(custId).then(setCustomerDetail);
+                        void load();
+                      })
+                  }
+                >
+                  {cust.status === 'active' ? 'Suspend Account' : 'Restore Account'}
+                </button>
+                <button
+                  type="button"
+                  className="fx-btn fx-sm"
+                  onClick={() =>
+                    void saasAdminApi
+                      .cancelCustomerSubscription(custId, 'Cancelled from admin customer detail')
+                      .then(() => {
+                        onToast('Subscription cancelled');
+                        void saasAdminApi.getCustomerDetail(custId).then(setCustomerDetail);
+                        void load();
+                      })
+                      .catch((err) => onToast(err instanceof Error ? err.message : 'Cancel failed'))
+                  }
+                >
+                  Cancel Subscription
+                </button>
+              </div>
+
               {payments.length > 0 && (
                 <div className="grid gap-1 border-t pt-2 text-[12px]" style={{ borderColor: 'var(--line)' }}>
-                  <div className="font-semibold">Recent Payments</div>
-                  {payments.slice(0, 5).map((p) => (
+                  <div className="font-semibold">Payment History</div>
+                  {payments.slice(0, 6).map((p) => (
                     <div key={String(p.id)} className="flex justify-between">
-                      <span>{String(p.payment_ref)} · {String(p.status)}</span>
+                      <span>{String(p.payment_ref)} · {String(p.status)} · {String(p.created_at || '').slice(0, 10)}</span>
                       <span>{inrFromPaise(p.expected_amount_paise)}</span>
                     </div>
                   ))}

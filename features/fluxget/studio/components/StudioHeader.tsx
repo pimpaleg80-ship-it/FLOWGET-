@@ -1,5 +1,5 @@
-import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, Camera, FolderKanban, LogOut } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, FolderKanban, LogOut } from 'lucide-react';
 import type { StudioDriveStatus, StudioSession } from '../../shared/types/studio.ts';
 
 interface StudioHeaderProps {
@@ -9,8 +9,6 @@ interface StudioHeaderProps {
 }
 
 export function StudioHeader({ session, drive, onSignOut }: StudioHeaderProps) {
-  const { pathname } = useLocation();
-  const isCameras = pathname.startsWith('/studio/cameras');
   const driveConnected = drive?.mode === 'gdrive' && drive.status === 'connected';
   const driveLabel =
     drive?.mode === 'gdrive'
@@ -49,23 +47,12 @@ export function StudioHeader({ session, drive, onSignOut }: StudioHeaderProps) {
             to="/studio"
             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--surface)]"
             style={{
-              background: !isCameras ? 'var(--surface)' : 'transparent',
-              color: !isCameras ? 'var(--maroon)' : 'var(--text)',
+              background: 'var(--surface)',
+              color: 'var(--maroon)',
             }}
           >
             <FolderKanban size={14} aria-hidden="true" />
             <span className="hidden sm:inline">Albums</span>
-          </Link>
-          <Link
-            to="/studio/cameras"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--surface)]"
-            style={{
-              background: isCameras ? 'var(--surface)' : 'transparent',
-              color: isCameras ? 'var(--maroon)' : 'var(--text)',
-            }}
-          >
-            <Camera size={14} aria-hidden="true" />
-            <span className="hidden sm:inline">Camera Setup</span>
           </Link>
           <Link
             to="/"

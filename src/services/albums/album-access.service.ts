@@ -25,6 +25,7 @@ export interface ShareTokenRow {
   event_expires_at: string | null;
   event_expiry_at?: string | null;
   cleanup_status?: string | null;
+  guest_design_json?: string | null;
   deleted_at: string | null;
   photographer_status: string;
 }
@@ -42,7 +43,7 @@ export class AlbumAccessService {
               t.expires_at AS token_expires_at, t.revoked_at,
               e.name AS event_name, e.event_type, e.event_date, e.location, e.description, e.cover_file_id,
               e.access_mode, e.status AS event_status, e.downloads_enabled, e.upload_enabled,
-              e.expires_at AS event_expires_at, e.event_expiry_at, e.cleanup_status, e.deleted_at,
+              e.expires_at AS event_expires_at, e.event_expiry_at, e.cleanup_status, e.guest_design_json, e.deleted_at,
               ph.status AS photographer_status
        FROM event_access_tokens t
        JOIN events e ON e.id = t.event_id

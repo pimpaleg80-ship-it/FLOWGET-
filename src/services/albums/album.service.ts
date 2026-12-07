@@ -1,9 +1,15 @@
 import crypto from 'node:crypto';
 import type { AppContext } from '../../context.ts';
 import type { AlbumFolderStructure } from '../../ports/storage.ts';
-import { EntitlementError, PlansService } from '../billing/plans.service.ts';
+import { EntitlementError, getPlanAlbumRetentionDays, PlansService } from '../billing/plans.service.ts';
 import { QrService } from '../qr/qr.service.ts';
 import { computeEventExpiryAt } from './event-cleanup.service.ts';
+import {
+  getPlanDesignTier,
+  parseGuestDesignJson,
+  validateGuestDesignForTier,
+  type GuestExperienceDesign,
+} from './guest-design.ts';
 
 export interface AlbumSummaryRow {
   id: string;
@@ -27,6 +33,7 @@ export interface AlbumSummaryRow {
   event_expiry_at?: string | null;
   drive_retention_action?: string | null;
   cleanup_status?: string | null;
+  guest_design_json?: string | null;
   retention_days: number;
   published_at: string | null;
   created_at: string;
@@ -74,6 +81,7 @@ export interface AlbumDto {
   qr_url: string | null;
   qr_prefix: string | null;
   qr_expires_at: string | null;
+  guest_design: GuestExperienceDesign;
 }
 
 export interface CreateAlbumInput {
@@ -90,6 +98,7 @@ export interface CreateAlbumInput {
   drive_retention_action?: 'keep' | 'trash';
   retention_days?: number;
   existing_drive_folder_id?: string;
+  guest_design?: GuestExperienceDesign;
 }
 
 export interface UpdateAlbumInput {
@@ -157,6 +166,7 @@ export class AlbumService {
       qr_url: share.qr_url,
       qr_prefix: share.token_prefix || null,
       qr_expires_at: share.expires_at,
+      guest_design: parseGuestDesignJson(row.guest_design_json),
     };
   }
 
@@ -264,6 +274,31 @@ export class AlbumService {
         now,
       ],
     );
+
+    // Issue a single permanent public share token at album creation so the QR destination never changes on edits.
+    const ph = await this.ctx.db.get<{ profile_id: string }>(
+      `SELECT profile_id FROM photographers WHERE id = $1`,
+      [photographerId],
+    );
+    await this.qr.issueShareToken({
+      albumId,
+      actorProfileId: ph?.profile_id ?? photographerId,
+      revokeExisting: false,
+      galleryBaseUrl,
+    });
+
+    if (input.guest_design) {
+      const currentSub = await new PlansService(this.ctx).getCurrentSubscription(photographerId);
+      const tier = getPlanDesignTier(currentSub?.plan ?? null);
+      const validated = validateGuestDesignForTier(input.guest_design, tier, null);
+      if (!validated.ok) {
+        throw new EntitlementError('PLAN_UPGRADE_REQUIRED', validated.message, 403);
+      }
+      await this.ctx.db.run(
+        `UPDATE events SET guest_design_json = $1 WHERE id = $2`,
+        [JSON.stringify(validated.design), albumId],
+      );
+    }
 
     const created = await this.getAlbumById(photographerId, albumId, galleryBaseUrl);
     if (!created) throw new Error('Album creation failed unexpectedly');
@@ -383,7 +418,20 @@ export class AlbumService {
 
     const nextEventEndsAt =
       patch.event_ends_at !== undefined ? patch.event_ends_at : (existing.event_ends_at ?? null);
-    const nextEventExpiryAt = nextEventEndsAt ? computeEventExpiryAt(nextEventEndsAt) : null;
+    let nextEventExpiryAt = nextEventEndsAt
+      ? computeEventExpiryAt(nextEventEndsAt)
+      : (existing.event_expiry_at ?? null);
+    let nextRetentionDays = Number(existing.retention_days ?? 365);
+
+    // Lock plan-based album expiry when first published; never reset already-published albums on plan changes.
+    if ((nextStatus === 'published' || nextStatus === 'active') && !existing.published_at && !nextEventExpiryAt) {
+      const currentSub = await new PlansService(this.ctx).getCurrentSubscription(photographerId);
+      if (currentSub?.plan) {
+        const retentionDays = getPlanAlbumRetentionDays(currentSub.plan);
+        nextRetentionDays = retentionDays;
+        nextEventExpiryAt = new Date(Date.parse(now) + retentionDays * 86_400_000).toISOString();
+      }
+    }
     // Freeze retention choice once cleanup has started.
     const cleanupLocked = Boolean(existing.cleanup_status && existing.cleanup_status !== 'none');
     const nextRetentionAction =
@@ -412,7 +460,7 @@ export class AlbumService {
         nextEventEndsAt,
         nextEventExpiryAt,
         nextRetentionAction,
-        patch.retention_days ?? existing.retention_days,
+        patch.retention_days ?? nextRetentionDays,
         nextStatus,
         publishedAt,
         now,
@@ -424,6 +472,39 @@ export class AlbumService {
     const updated = await this.getAlbumById(photographerId, albumId, galleryBaseUrl);
     if (!updated) return { error: 'Album not found', code: 'NOT_FOUND', status: 404 };
     return { album: updated };
+  }
+
+  async updateGuestDesign(
+    photographerId: string,
+    albumId: string,
+    incoming: GuestExperienceDesign,
+    galleryBaseUrl?: string,
+  ): Promise<{ album: AlbumDto } | { error: string; code: string; status: 400 | 403 | 404 }> {
+    const existing = await this.ctx.db.get<{ id: string; guest_design_json: string | null }>(
+      `SELECT id, guest_design_json FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [albumId, photographerId],
+    );
+    if (!existing) {
+      return { error: 'Album not found', code: 'NOT_FOUND', status: 404 };
+    }
+    const plansSvc = new PlansService(this.ctx);
+    const currentSub = await plansSvc.getCurrentSubscription(photographerId);
+    const tier = getPlanDesignTier(currentSub?.plan ?? null);
+    const prevDesign = existing.guest_design_json ? parseGuestDesignJson(existing.guest_design_json) : null;
+    const validated = validateGuestDesignForTier(incoming, tier, prevDesign);
+    if (!validated.ok) {
+      return { error: validated.message, code: 'PLAN_UPGRADE_REQUIRED', status: 403 };
+    }
+
+    const now = new Date().toISOString();
+    await this.ctx.db.run(
+      `UPDATE events SET guest_design_json = $1, updated_at = $2 WHERE id = $3 AND photographer_id = $4`,
+      [JSON.stringify(validated.design), now, albumId, photographerId],
+    );
+
+    const album = await this.getAlbumById(photographerId, albumId, galleryBaseUrl);
+    if (!album) return { error: 'Album not found', code: 'NOT_FOUND', status: 404 };
+    return { album };
   }
 
   async ensureTargetSubfolder(

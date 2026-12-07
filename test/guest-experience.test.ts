@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { createApp } from '../src/app.ts';
+import { loadConfig } from '../src/config.ts';
+import type { AppContext } from '../src/context.ts';
+import { DEFAULT_GUEST_DESIGN } from '../src/services/albums/guest-design.ts';
+
+describe('FLUXGET Guest Experience Tier Enforcement, Security & QR Stability', () => {
+  let tmpDir: string;
+  let ctx: AppContext;
+  let app: Awaited<ReturnType<typeof createApp>>['app'];
+  let adminJwt: string;
+  let miniUser: { token: string; albumId: string; shareToken: string; qrUrl: string };
+  let standardUser: { token: string; albumId: string };
+  let premiumUser: { token: string; albumId: string; shareToken: string; qrUrl: string };
+
+  async function setupPhotographerWithPlan(
+    email: string,
+    planSlug: 'mini-monthly' | 'standard-monthly' | 'premium-monthly',
+  ) {
+    const inviteRes = await app.request('/api/v1/admin/photographers/invite', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminJwt}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        email,
+        full_name: email.split('@')[0],
+        password: 'TestPassword123!',
+        activate_immediately: true,
+      }),
+    });
+    assert.equal(inviteRes.status, 201);
+
+    const loginRes = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'TestPassword123!' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginData = (await loginRes.json()) as {
+      data: { access_token: string };
+    };
+    const token = loginData.data.access_token;
+    // Ensure a subscription row is auto-provisioned before updating its plan
+    await app.request('/api/v1/billing/subscription', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const phRow = await ctx.db.get<{ id: string }>(
+      `SELECT ph.id FROM photographers ph JOIN profiles pr ON pr.id = ph.profile_id WHERE pr.email = $1`,
+      [email],
+    );
+    assert.ok(phRow, `Missing photographer for ${email}`);
+    const photographerId = phRow.id;
+
+    // Assign requested plan directly via DB subscription row
+    const planRow = await ctx.db.get<{ id: string }>(
+      `SELECT id FROM plans WHERE slug = $1`,
+      [planSlug],
+    );
+    assert.ok(planRow, `Missing plan ${planSlug}`);
+
+    const now = new Date().toISOString();
+    const end = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    await ctx.db.run(
+      `INSERT INTO subscriptions
+         (id, photographer_id, plan_id, status, is_trial, started_at, current_period_start, current_period_end, created_at, updated_at)
+       VALUES ($1, $2, $3, 'ACTIVE', 0, $4, $4, $5, $4, $4)`,
+      [crypto.randomUUID(), photographerId, planRow.id, now, end],
+    );
+    const verifySub = await app.request('/api/v1/billing/subscription', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const verifyBody = await verifySub.text();
+    assert.ok(verifyBody.includes(planSlug), `Expected plan ${planSlug}, got: ${verifyBody}`);
+
+    const albumRes = await app.request('/api/albums', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: `Guest Exp ${planSlug}`,
+        event_type: 'wedding',
+        event_date: '2026-12-12',
+        access_mode: 'public',
+      }),
+    });
+    assert.equal(albumRes.status, 201);
+    const album = ((await albumRes.json()) as { data: { album: { id: string; qr_url: string; qr_prefix: string } } })
+      .data.album;
+
+    const qrRes = await app.request(`/api/albums/${album.id}/qr`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ regenerate: false }),
+    });
+    assert.ok(qrRes.status === 200 || qrRes.status === 201);
+    const qrData = ((await qrRes.json()) as { data: { qr_url: string; qr_prefix: string } }).data;
+    const shareToken = qrData.qr_url.split('/').pop() || '';
+
+    return { token, albumId: album.id, shareToken, qrUrl: qrData.qr_url };
+  }
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluxget-guest-exp-'));
+    const cfg = loadConfig({
+      NODE_ENV: 'test',
+      AUTH_MODE: 'local',
+      DB_DRIVER: 'sqlite',
+      STORAGE_MODE: 'local',
+      SQLITE_PATH: path.join(tmpDir, 'guest.db'),
+      LOCAL_STORAGE_DIR: path.join(tmpDir, 'storage'),
+      LOCAL_STAGING_DIR: path.join(tmpDir, 'staging'),
+      LOCAL_PREVIEW_DIR: path.join(tmpDir, 'previews'),
+      ENCRYPTION_KEY: 'test-encryption-key-guest-32-bytes!!',
+      JWT_SECRET: 'test-jwt-secret-guest-32-bytes!!!',
+      ADMIN_EMAIL: 'admin-guest@fluxget.test',
+      ADMIN_PASSWORD: 'AdminPassword123!',
+      PUBLIC_GALLERY_BASE_URL: 'https://flowget.vercel.app/album',
+    });
+
+    const created = await createApp(cfg);
+    app = created.app;
+    ctx = created.ctx;
+
+    // Ensure default plans are seeded
+    await app.request('/api/v1/billing/plans');
+
+    const adminLogin = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: cfg.localAdminEmail, password: cfg.localAdminPassword }),
+    });
+    assert.equal(adminLogin.status, 200);
+    adminJwt = ((await adminLogin.json()) as { data: { access_token: string } }).data.access_token;
+
+    miniUser = await setupPhotographerWithPlan('mini@fluxget.test', 'mini-monthly');
+    standardUser = await setupPhotographerWithPlan('standard@fluxget.test', 'standard-monthly');
+    premiumUser = await setupPhotographerWithPlan('premium@fluxget.test', 'premium-monthly');
+  });
+
+  after(() => {
+    ctx.db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('enforces Mini, Standard, and Premium tier boundaries server-side', async () => {
+    // Mini cannot save Standard template 'full'
+    const miniBlocked = await app.request(`/api/albums/${miniUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${miniUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: 'full' }),
+    });
+    assert.equal(miniBlocked.status, 403);
+
+    // Mini can save Classic + Grid
+    const miniAllowed = await app.request(`/api/albums/${miniUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${miniUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: 'classic', gallery_layout: 'grid' }),
+    });
+    assert.equal(miniAllowed.status, 200);
+
+    // Standard cannot save Premium 'cinematic' template
+    const stdBlocked = await app.request(`/api/albums/${standardUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${standardUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: 'cinematic' }),
+    });
+    assert.equal(stdBlocked.status, 403);
+
+    // Standard can save 'full' + 'burgundy' + 'fade' + welcome message
+    const stdAllowed = await app.request(`/api/albums/${standardUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${standardUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...DEFAULT_GUEST_DESIGN,
+        template: 'full',
+        theme: 'burgundy',
+        animation: 'fade',
+        font: 'classic',
+        welcome_heading: 'Welcome Guests',
+      }),
+    });
+    const stdBody = await stdAllowed.text();
+    assert.equal(stdAllowed.status, 200, stdBody);
+
+    // Premium can save all features including custom colors, masonry, branding, watermark
+    const premAllowed = await app.request(`/api/albums/${premiumUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...DEFAULT_GUEST_DESIGN,
+        template: 'cinematic',
+        theme: 'custom',
+        background_color: '#111827',
+        accent_color: '#FFD60A',
+        text_color: '#F8FAFC',
+        animation: 'cinematic',
+        font: 'sans',
+        gallery_layout: 'masonry',
+        studio_name: 'Lumen Studio',
+        branding_position: 'tc',
+        watermark_enabled: true,
+      }),
+    });
+    const premBody = await premAllowed.text();
+    assert.equal(premAllowed.status, 200, premBody);
+  });
+
+  it('blocks cross-account guest-design updates and preserves permanent QR URL', async () => {
+    const crossRes = await app.request(`/api/albums/${premiumUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${miniUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: 'classic' }),
+    });
+    assert.ok(crossRes.status === 403 || crossRes.status === 404);
+
+    // Update design repeatedly and assert QR URL is identical
+    for (const tpl of ['editorial', 'minimal', 'frames', 'signature', 'cinematic'] as const) {
+      const res = await app.request(`/api/albums/${premiumUser.albumId}/guest-design`, {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${premiumUser.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, template: tpl }),
+      });
+      assert.equal(res.status, 200);
+      const updated = ((await res.json()) as { data: { album: { qr_url: string } } }).data.album;
+      assert.equal(updated.qr_url, premiumUser.qrUrl);
+    }
+
+    // Public album lookup exposes saved guest_design
+    const pubRes = await app.request(`/api/public/albums/${premiumUser.shareToken}`);
+    assert.equal(pubRes.status, 200);
+    const pubData = (await pubRes.json()) as {
+      data: { album: { guest_design?: { template: string } } };
+    };
+    assert.equal(pubData.data.album.guest_design?.template, 'cinematic');
+  });
+});

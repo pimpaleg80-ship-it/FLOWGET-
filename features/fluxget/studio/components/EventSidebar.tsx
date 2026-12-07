@@ -309,7 +309,7 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
       <ul className="m-0 hidden list-none gap-1 p-0 lg:grid">
         {visibleEvents.map((ev) => {
           const active = ev.id === selectedId;
-          const Icon = MODE_ICON[ev.access_mode];
+          const Icon = MODE_ICON[ev.access_mode] ?? Globe;
           const isLive = ev.status === 'published' || ev.status === 'active';
           return (
             <li key={ev.id}>

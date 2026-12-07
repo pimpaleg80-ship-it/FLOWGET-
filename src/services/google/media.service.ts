@@ -465,31 +465,146 @@ export class MediaService {
     photographerId: string,
     albumId: string,
     fileIds: string[],
-  ): Promise<{ deletedCount: number }> {
-    if (fileIds.length === 0) return { deletedCount: 0 };
+    mode: 'remove_from_album' | 'delete_permanently' = 'remove_from_album',
+  ): Promise<{ deletedCount: number; mode: 'remove_from_album' | 'delete_permanently' }> {
+    if (fileIds.length === 0) return { deletedCount: 0, mode };
+
+    const ownedAlbum = await this.ctx.db.get<{ id: string }>(
+      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      [albumId, photographerId],
+    );
+    if (!ownedAlbum) return { deletedCount: 0, mode };
+
     const placeholders = fileIds.map((_, i) => `$${i + 3}`).join(', ');
     const rows = await this.ctx.db.query<MediaAssetRow>(
       `SELECT * FROM photo_assets
        WHERE event_id = $1 AND photographer_id = $2 AND deleted_at IS NULL AND id IN (${placeholders})`,
       [albumId, photographerId, ...fileIds],
     );
+    if (rows.length === 0) return { deletedCount: 0, mode };
+
     const now = new Date().toISOString();
-    for (const asset of rows) {
-      await this.ctx.storage.deleteObject(photographerId, asset.storage_object_id).catch(() => null);
-      await fsp.rm(previewPath(this.ctx.config, albumId, asset.id, 'thumb'), { force: true }).catch(() => null);
-      await fsp.rm(previewPath(this.ctx.config, albumId, asset.id, 'medium'), { force: true }).catch(() => null);
+
+    const cleanupLocalAndDb = async (asset: MediaAssetRow) => {
+      await fsp.rm(previewPath(this.ctx.config, asset.event_id, asset.id, 'thumb'), { force: true });
+      await fsp.rm(previewPath(this.ctx.config, asset.event_id, asset.id, 'medium'), { force: true });
       await this.ctx.db.run(`DELETE FROM face_index_records WHERE photo_asset_id = $1`, [asset.id]);
+      await this.ctx.db.run(`DELETE FROM processing_jobs WHERE photo_asset_id = $1`, [asset.id]);
+      await this.ctx.db.run(`DELETE FROM upload_sessions WHERE photo_asset_id = $1`, [asset.id]);
+      await this.ctx.db.run(`UPDATE c2c_upload_items SET photo_asset_id = NULL WHERE photo_asset_id = $1`, [asset.id]).catch(() => null);
+    };
+
+    const deleteDriveVariantIfUnshared = async (variantId: string | null | undefined, excludeAssetIds: string[]) => {
+      if (!variantId) return;
+      const excl = excludeAssetIds.map((_, i) => `$${i + 3}`).join(', ');
+      const shared = await this.ctx.db.get<{ id: string }>(
+        `SELECT id FROM photo_assets
+         WHERE photographer_id = $1 AND deleted_at IS NULL
+           AND id NOT IN (${excl})
+           AND (storage_object_id = $2 OR thumbnail_file_id = $2 OR preview_file_id = $2 OR large_preview_file_id = $2)
+         LIMIT 1`,
+        [photographerId, variantId, ...excludeAssetIds],
+      );
+      if (!shared) {
+        await this.ctx.storage.deleteObject(photographerId, variantId);
+      }
+    };
+
+    if (mode === 'remove_from_album') {
+      const targetIds = rows.map((r) => r.id);
+      for (const asset of rows) {
+        await this.ctx.db.run(
+          `UPDATE photo_assets SET status = 'deleting', deletion_error = NULL, updated_at = $1 WHERE id = $2`,
+          [now, asset.id],
+        );
+        try {
+          await deleteDriveVariantIfUnshared(asset.thumbnail_file_id, targetIds);
+          await deleteDriveVariantIfUnshared(asset.preview_file_id, targetIds);
+          await deleteDriveVariantIfUnshared(asset.large_preview_file_id, targetIds);
+          await cleanupLocalAndDb(asset);
+          await this.ctx.db.run(
+            `UPDATE photo_assets SET status = 'deleted', deleted_at = $1, deletion_error = NULL, updated_at = $1 WHERE id = $2`,
+            [now, asset.id],
+          );
+          await this.ctx.db.run(
+            `UPDATE events SET cover_file_id = NULL, updated_at = $1 WHERE id = $2 AND cover_file_id = $3`,
+            [now, asset.event_id, asset.id],
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Failed to clean up album photo data';
+          await this.ctx.db.run(
+            `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
+            [msg.slice(0, 500), new Date().toISOString(), asset.id],
+          ).catch(() => null);
+          throw err;
+        }
+      }
+      return { deletedCount: rows.length, mode };
+    }
+
+    // Permanent deletion: remove original from Drive and delete all matching album entries + derived data
+    const allTargetsById = new Map<string, MediaAssetRow>();
+    for (const asset of rows) {
+      allTargetsById.set(asset.id, asset);
+      if (asset.storage_object_id) {
+        const siblings = await this.ctx.db.query<MediaAssetRow>(
+          `SELECT * FROM photo_assets
+           WHERE photographer_id = $1 AND storage_object_id = $2 AND deleted_at IS NULL`,
+          [photographerId, asset.storage_object_id],
+        );
+        for (const s of siblings) allTargetsById.set(s.id, s);
+      }
+    }
+    const targets = Array.from(allTargetsById.values());
+    const targetIds = targets.map((t) => t.id);
+
+    for (const t of targets) {
       await this.ctx.db.run(
-        `UPDATE photo_assets SET status = 'deleted', deleted_at = $1, updated_at = $1 WHERE id = $2`,
-        [now, asset.id],
+        `UPDATE photo_assets SET status = 'deleting', deletion_error = NULL, updated_at = $1 WHERE id = $2`,
+        [now, t.id],
       );
     }
-    // Clear album cover pointer if the deleted file was the cover
-    await this.ctx.db.run(
-      `UPDATE events SET cover_file_id = NULL, updated_at = $1
-       WHERE id = $2 AND cover_file_id IN (${placeholders.replace(/\$(\d+)/g, (_, n) => `$${Number(n)}`)})`,
-      [now, albumId, ...fileIds],
-    ).catch(() => null);
-    return { deletedCount: rows.length };
+
+    const storageIds = Array.from(new Set(targets.map((t) => t.storage_object_id).filter(Boolean)));
+    for (const storageId of storageIds) {
+      try {
+        await this.ctx.storage.deleteObject(photographerId, storageId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Google Drive delete failed';
+        for (const t of targets.filter((item) => item.storage_object_id === storageId)) {
+          await this.ctx.db.run(
+            `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
+            [msg.slice(0, 500), new Date().toISOString(), t.id],
+          ).catch(() => null);
+        }
+        throw new Error('Could not delete the original photo. Please try again.');
+      }
+    }
+
+    for (const t of targets) {
+      try {
+        await deleteDriveVariantIfUnshared(t.thumbnail_file_id, targetIds);
+        await deleteDriveVariantIfUnshared(t.preview_file_id, targetIds);
+        await deleteDriveVariantIfUnshared(t.large_preview_file_id, targetIds);
+        await cleanupLocalAndDb(t);
+        await this.ctx.db.run(
+          `UPDATE photo_assets SET status = 'deleted', deleted_at = $1, deletion_error = NULL, updated_at = $1 WHERE id = $2`,
+          [now, t.id],
+        );
+        await this.ctx.db.run(
+          `UPDATE events SET cover_file_id = NULL, updated_at = $1 WHERE id = $2 AND cover_file_id = $3`,
+          [now, t.event_id, t.id],
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to clean up photo data';
+        await this.ctx.db.run(
+          `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
+          [msg.slice(0, 500), new Date().toISOString(), t.id],
+        ).catch(() => null);
+        throw err;
+      }
+    }
+
+    return { deletedCount: targets.length, mode };
   }
 }

@@ -8,10 +8,6 @@ import {
   type CameraModelSpec,
 } from '../data/cameraRegistry.ts';
 
-interface CameraGallerySectionProps {
-  onConnectModel: (model: CameraModelSpec) => void;
-}
-
 type BrandFilter = 'All' | CameraBrand;
 const BRAND_TABS: BrandFilter[] = ['All', 'Canon', 'Sony', 'Nikon', 'Fujifilm'];
 
@@ -19,7 +15,7 @@ function cameraModelImageSrc(modelId: string): string {
   return `/assets/camera-to-cloud/models/${modelId}.webp`;
 }
 
-export function CameraGallerySection({ onConnectModel }: CameraGallerySectionProps) {
+export function CameraGallerySection() {
   const shouldReduceMotion = useReducedMotion();
   const [activeBrand, setActiveBrand] = useState<BrandFilter>('All');
   const [search, setSearch] = useState('');
@@ -308,17 +304,12 @@ export function CameraGallerySection({ onConnectModel }: CameraGallerySectionPro
               </div>
 
               <div className="sticky bottom-0 border-t bg-white pt-3" style={{ borderColor: 'var(--line)' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const chosen = selectedModel;
-                    setSelectedModel(null);
-                    onConnectModel(chosen);
-                  }}
-                  className="fg-btn pri w-full !py-3 !text-[14px]"
+                <div
+                  className="rounded-xl border px-4 py-3 text-center text-[13.5px] font-semibold"
+                  style={{ borderColor: 'var(--line)', background: 'var(--blush)', color: 'var(--maroon)' }}
                 >
-                  Connect Your Camera
-                </button>
+                  Direct Camera Connect — Coming Soon
+                </div>
               </div>
             </motion.div>
           </motion.div>

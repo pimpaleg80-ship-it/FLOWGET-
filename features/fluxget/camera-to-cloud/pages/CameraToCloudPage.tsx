@@ -7,7 +7,6 @@ import '../../site/site.css';
 import { CameraGallerySection } from '../components/CameraGallerySection.tsx';
 import { CameraHeroDemo } from '../components/CameraHeroDemo.tsx';
 import { C2C_COPY } from '../data/c2cContent.ts';
-import type { CameraModelSpec } from '../data/cameraRegistry.ts';
 
 const HIGHLIGHT_ICONS = {
   automatic: UploadCloud,
@@ -18,9 +17,8 @@ const HIGHLIGHT_ICONS = {
 export function CameraToCloudPage() {
   const navigate = useNavigate();
 
-  const goToCameraSetup = (model: CameraModelSpec | null = null) => {
-    const target = model ? `/studio/cameras?model=${encodeURIComponent(model.id)}` : '/studio/cameras';
-    navigate(target);
+  const goToStudio = () => {
+    navigate('/studio');
   };
 
   const scrollToWorkflow = () => {
@@ -34,10 +32,7 @@ export function CameraToCloudPage() {
 
         <main className="fg-wrap grid gap-14 py-10 sm:py-14">
           {/* 1. Animated Camera-to-Cloud Hero (Interactive Showcase Demo) */}
-          <CameraHeroDemo
-            onSeeHowItWorks={scrollToWorkflow}
-            onConnectCamera={() => goToCameraSetup(null)}
-          />
+          <CameraHeroDemo onSeeHowItWorks={scrollToWorkflow} />
 
           {/* 2. Three Feature Highlights */}
           <section className="grid gap-4 sm:grid-cols-3" aria-label="Camera-to-Cloud highlights">
@@ -60,7 +55,7 @@ export function CameraToCloudPage() {
           </section>
 
           {/* 3. Compatible Camera Models — Informational 22-Card Gallery */}
-          <CameraGallerySection onConnectModel={(model) => goToCameraSetup(model)} />
+          <CameraGallerySection />
 
           {/* 4. How Camera-to-Cloud Works */}
           <section id="how-camera-to-cloud-works" className="grid scroll-mt-20 gap-5">
@@ -81,20 +76,26 @@ export function CameraToCloudPage() {
             </div>
           </section>
 
-          {/* 5. Connect Your Camera Call to Action */}
+          {/* 5. Coming Soon Call to Action */}
           <section className="fg-band grid justify-items-center gap-3 text-center">
+            <span
+              className="rounded-full border px-3 py-1 text-[11.5px] font-bold uppercase tracking-wide"
+              style={{ borderColor: 'var(--line)', background: '#ffffff', color: 'var(--maroon)' }}
+            >
+              Coming Soon
+            </span>
             <h2 className="!m-0 text-2xl font-extrabold sm:text-3xl" style={{ color: 'var(--maroon)' }}>
-              {C2C_COPY.cta.heading}
+              Camera-to-Cloud is launching soon
             </h2>
             <p className="m-0 max-w-lg text-[15px]" style={{ color: 'var(--maroon-d)' }}>
-              {C2C_COPY.cta.description}
+              Direct camera connection is in final testing. In the meantime, upload photos &amp; videos directly to your albums in FLUXGET Studio.
             </p>
             <button
               type="button"
-              onClick={() => goToCameraSetup(null)}
+              onClick={goToStudio}
               className="fg-btn pri mt-1 !px-6 !py-3 !text-[15px]"
             >
-              {C2C_COPY.cta.button}
+              Open Studio
             </button>
           </section>
         </main>

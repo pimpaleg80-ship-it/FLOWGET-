@@ -1,4 +1,5 @@
 import type {
+  GuestExperienceDesign,
   MediaQueryOptions,
   PaginatedMediaResponse,
 } from '../../shared/types/studio.ts';
@@ -20,6 +21,7 @@ export interface PublicAlbumInfo {
   video_count: number;
   total_bytes: number;
   face_search_enabled: boolean;
+  guest_design?: GuestExperienceDesign;
 }
 
 export interface PublicAlbumLookup {

@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Check, RotateCcw, Wifi } from 'lucide-react';
+import { Check, RotateCcw, Wifi } from 'lucide-react';
 import { C2C_ASSETS, C2C_COPY } from '../data/c2cContent.ts';
 
 interface CameraHeroDemoProps {
   onSeeHowItWorks: () => void;
-  onConnectCamera: () => void;
 }
 
 type HeroPhase = 'ready' | 'capture' | 'upload' | 'delivered';
@@ -17,7 +16,7 @@ const STORY_STEPS: Array<{ id: HeroPhase; label: string }> = [
   { id: 'delivered', label: 'Delivered' },
 ];
 
-export function CameraHeroDemo({ onSeeHowItWorks, onConnectCamera }: CameraHeroDemoProps) {
+export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
   const shouldReduceMotion = useReducedMotion();
   const [activeIndex, setActiveIndex] = useState(0);
   const [phase, setPhase] = useState<HeroPhase>('ready');
@@ -129,7 +128,7 @@ export function CameraHeroDemo({ onSeeHowItWorks, onConnectCamera }: CameraHeroD
           className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-semibold"
           style={{ borderColor: 'var(--line)', background: 'var(--blush)', color: 'var(--maroon)' }}
         >
-          Interactive Product Demo
+          Coming Soon
         </span>
 
         <h1
@@ -161,14 +160,12 @@ export function CameraHeroDemo({ onSeeHowItWorks, onConnectCamera }: CameraHeroD
             <RotateCcw size={13} aria-hidden="true" />
             Replay Demo
           </button>
-          <button
-            type="button"
-            onClick={onConnectCamera}
-            className="fg-btn pri flex items-center gap-2 !px-6 !py-3 !text-[14.5px]"
+          <span
+            className="inline-flex items-center gap-2 rounded-full border px-5 py-3 text-[14px] font-bold"
+            style={{ borderColor: 'var(--line)', background: 'var(--blush)', color: 'var(--maroon)' }}
           >
-            Connect Your Camera
-            <ArrowRight size={14} aria-hidden="true" />
-          </button>
+            Direct Camera Connect · Coming Soon
+          </span>
         </div>
 
         {/* Story Phase Strip */}

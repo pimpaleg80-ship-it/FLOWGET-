@@ -1,11 +1,12 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { Film, FolderUp, Image as ImageIcon, RotateCcw, Upload, X } from 'lucide-react';
+import { Film, FolderUp, Image as ImageIcon, MessageCircle, RotateCcw, Upload, X } from 'lucide-react';
 import type { UploadProgressItem } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
 
 interface EventUploadDropzoneProps {
   eventId: string;
   queue: UploadProgressItem[];
+  trialInfo?: { used: number; limit: number; whatsappUrl: string } | null;
   onUploadFiles: (eventId: string, files: File[]) => void;
   onCancelUpload: (id: string) => void;
   onRetryUpload: (item: UploadProgressItem) => void;
@@ -17,6 +18,7 @@ const ACCEPTED_TYPES = 'image/jpeg,image/png,image/webp,image/heic,image/heif,im
 export function EventUploadDropzone({
   eventId,
   queue,
+  trialInfo = null,
   onUploadFiles,
   onCancelUpload,
   onRetryUpload,
@@ -24,6 +26,7 @@ export function EventUploadDropzone({
 }: EventUploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const trialLimitReached = Boolean(trialInfo && trialInfo.used >= trialInfo.limit);
 
   const albumQueue = queue.filter((q) => q.albumId === eventId);
   const totalBytes = albumQueue.reduce((s, q) => s + q.totalBytes, 0);
@@ -54,53 +57,80 @@ export function EventUploadDropzone({
           </p>
         </div>
         <span className="text-[12px]" style={{ color: 'var(--muted)' }}>
-          Images up to 100 MB · Videos up to 500 MB
+          {trialInfo
+            ? `Trial: ${trialInfo.used}/${trialInfo.limit} images used`
+            : 'Images up to 100 MB · Videos up to 500 MB'}
         </span>
       </div>
 
-      <div
-        className={`fg-dropzone flex flex-col items-center justify-between gap-4 px-5 py-6 text-center sm:flex-row sm:text-left ${dragging ? 'active' : ''}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-      >
-        <div className="flex flex-col items-center gap-3 sm:flex-row">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white" style={{ color: 'var(--maroon)' }}>
-            <FolderUp size={20} aria-hidden="true" />
-          </span>
+      {trialLimitReached && trialInfo ? (
+        <div
+          className="flex flex-col items-start justify-between gap-4 rounded-2xl border p-5 sm:flex-row sm:items-center"
+          style={{ borderColor: '#EEE6E9', background: '#FAF8F8' }}
+        >
           <div>
-            <div className="text-[14.5px] font-semibold" style={{ color: 'var(--text)' }}>
-              Drop photos or videos here to upload
+            <div className="text-[14.5px] font-semibold" style={{ color: '#241B1E' }}>
+              Trial upload limit reached ({trialInfo.used}/{trialInfo.limit} images)
             </div>
-            <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
-              JPEG, PNG, WebP, HEIC, MP4, MOV, WebM
+            <p className="mt-1 mb-0 text-[13px]" style={{ color: '#82777C' }}>
+              Contact us on WhatsApp to complete manual payment and receive your studio email &amp; password.
+            </p>
+          </div>
+          <a
+            href={trialInfo.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="fg-btn pri inline-flex min-h-[42px] shrink-0 items-center gap-2 !px-5 !py-2 !text-[13.5px]"
+          >
+            <MessageCircle size={15} aria-hidden="true" />
+            Contact on WhatsApp
+          </a>
+        </div>
+      ) : (
+        <div
+          className={`fg-dropzone flex flex-col items-center justify-between gap-4 px-5 py-6 text-center sm:flex-row sm:text-left ${dragging ? 'active' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
+          <div className="flex flex-col items-center gap-3 sm:flex-row">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white" style={{ color: 'var(--maroon)' }}>
+              <FolderUp size={20} aria-hidden="true" />
+            </span>
+            <div>
+              <div className="text-[14.5px] font-semibold" style={{ color: 'var(--text)' }}>
+                Drop photos or videos here to upload
+              </div>
+              <div className="text-[12.5px]" style={{ color: 'var(--muted)' }}>
+                JPEG, PNG, WebP, HEIC, MP4, MOV, WebM
+              </div>
             </div>
           </div>
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept={ACCEPTED_TYPES}
+            className="sr-only"
+            aria-label="Choose photos or videos to upload"
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="fg-btn pri min-h-[42px] shrink-0 !px-4 !py-2 !text-[13.5px]"
+            onClick={() => inputRef.current?.click()}
+          >
+            <Upload size={14} aria-hidden="true" />
+            Browse files
+          </button>
         </div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept={ACCEPTED_TYPES}
-          className="sr-only"
-          aria-label="Choose photos or videos to upload"
-          onChange={(e) => {
-            handleFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
-        <button
-          type="button"
-          className="fg-btn pri shrink-0 !px-4 !py-2 !text-[13.5px]"
-          onClick={() => inputRef.current?.click()}
-        >
-          <Upload size={14} aria-hidden="true" />
-          Browse files
-        </button>
-      </div>
+      )}
 
       {albumQueue.length > 0 && (
         <div className="grid gap-2.5">

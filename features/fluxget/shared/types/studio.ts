@@ -4,6 +4,42 @@ export type EventStatus = 'draft' | 'active' | 'published' | 'archived' | 'expir
 
 export type MediaCategory = 'image' | 'video' | 'other';
 
+export type DesignTier = 'trial' | 'mini' | 'standard' | 'premium';
+export type CoverTemplateId =
+  | 'classic'
+  | 'full'
+  | 'split'
+  | 'cinematic'
+  | 'editorial'
+  | 'minimal'
+  | 'frames'
+  | 'signature';
+export type GuestThemeId = 'classic' | 'burgundy' | 'ivory' | 'midnight' | 'sage' | 'custom';
+export type GuestAnimId = 'none' | 'fade' | 'slide' | 'cinematic' | 'frames' | 'editorial';
+export type GuestFontId = 'serif' | 'classic' | 'sans';
+export type GuestGalleryLayoutId = 'grid' | 'masonry' | 'editorial' | 'featured';
+export type BrandingPositionId = 'tl' | 'tc' | 'bc';
+
+export interface GuestExperienceDesign {
+  template: CoverTemplateId;
+  theme: GuestThemeId;
+  background_color: string;
+  accent_color: string;
+  text_color: string;
+  animation: GuestAnimId;
+  font: GuestFontId;
+  gallery_layout: GuestGalleryLayoutId;
+  cover_image_reference: string | null;
+  welcome_heading: string;
+  welcome_subtitle: string;
+  welcome_description: string;
+  photographer_logo_reference: string | null;
+  studio_name: string;
+  branding_position: BrandingPositionId;
+  watermark_enabled: boolean;
+  updated_at?: string;
+}
+
 export interface StudioSession {
   mode: 'api';
   email: string;
@@ -41,6 +77,7 @@ export interface StudioEvent {
   qr_url: string | null;
   qr_prefix: string | null;
   qr_expires_at?: string | null;
+  guest_design?: GuestExperienceDesign;
 }
 
 export interface StudioMediaItem {
@@ -96,6 +133,7 @@ export interface CreateEventInput {
   event_ends_at?: string | null;
   drive_retention_action?: 'keep' | 'trash';
   existing_drive_folder_id?: string;
+  guest_design?: GuestExperienceDesign;
 }
 
 export interface UpdateEventInput {

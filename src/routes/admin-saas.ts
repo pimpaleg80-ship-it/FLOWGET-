@@ -55,6 +55,23 @@ const assignPlanSchema = z.object({
   reason: z.string().max(300).optional(),
 });
 
+const activatePlanSchema = z.object({
+  plan_id: z.string().min(1),
+  amount_inr: z.number().min(0),
+  payment_method: z.enum(['UPI', 'Bank Transfer', 'Cash', 'Other']),
+  transaction_ref: z.string().max(120).optional(),
+  payment_date: z.string().min(4).max(40),
+  admin_note: z.string().max(400).optional(),
+  override_reason: z.string().max(300).optional(),
+  request_id: z.string().uuid().optional(),
+  mode: z.enum(['payment_received', 'verify_and_activate']),
+});
+
+const customerStatusSchema = z.object({
+  status: z.enum(['active', 'suspended']),
+  reason: z.string().max(300).optional(),
+});
+
 const updatePlanSchema = z.object({
   name: z.string().min(1).max(80).optional(),
   description: z.string().max(400).optional(),
@@ -141,11 +158,18 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
 
+    const soonIso = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    const nowIso = new Date().toISOString();
     const [
       customersRow,
+      activeCustomersRow,
       activeSubRow,
       trialSubRow,
       expiredSubRow,
+      miniSubRow,
+      standardSubRow,
+      premiumSubRow,
+      expiringSoonRow,
       eventsRow,
       mediaRow,
       pendingPayRow,
@@ -154,15 +178,29 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
       recentAudit,
     ] = await Promise.all([
       appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM photographers`),
+      appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM photographers WHERE status = 'active'`),
       appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM subscriptions WHERE status = 'ACTIVE'`),
       appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM subscriptions WHERE status = 'TRIAL'`),
       appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM subscriptions WHERE status = 'EXPIRED'`),
+      appCtx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.status = 'ACTIVE' AND pl.slug = 'mini-monthly'`,
+      ),
+      appCtx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.status = 'ACTIVE' AND pl.slug = 'standard-monthly'`,
+      ),
+      appCtx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.status = 'ACTIVE' AND pl.slug = 'premium-monthly'`,
+      ),
+      appCtx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM subscriptions WHERE status IN ('ACTIVE', 'TRIAL') AND current_period_end > $1 AND current_period_end <= $2`,
+        [nowIso, soonIso],
+      ),
       appCtx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM events WHERE deleted_at IS NULL`),
       appCtx.db.get<{ cnt: number; bytes: number }>(
         `SELECT COUNT(*) AS cnt, COALESCE(SUM(byte_size), 0) AS bytes FROM photo_assets WHERE deleted_at IS NULL`,
       ),
       appCtx.db.get<{ cnt: number }>(
-        `SELECT COUNT(*) AS cnt FROM payment_requests WHERE status IN ('SUBMITTED_FOR_VERIFICATION', 'UNDER_REVIEW')`,
+        `SELECT COUNT(*) AS cnt FROM payment_requests WHERE status IN ('PENDING_PAYMENT', 'SUBMITTED_FOR_VERIFICATION', 'UNDER_REVIEW')`,
       ),
       appCtx.db.get<{ cnt: number }>(
         `SELECT COUNT(*) AS cnt FROM payment_requests WHERE status IN ('VERIFIED', 'PAID', 'REFUND_PENDING', 'REFUNDED')`,
@@ -180,13 +218,19 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
       ok: true,
       data: {
         registered_customers: Number(customersRow?.cnt ?? 0),
+        total_active_customers: Number(activeCustomersRow?.cnt ?? 0),
         active_subscriptions: Number(activeSubRow?.cnt ?? 0),
         active_trials: Number(trialSubRow?.cnt ?? 0),
         expired_subscriptions: Number(expiredSubRow?.cnt ?? 0),
+        mini_subscribers: Number(miniSubRow?.cnt ?? 0),
+        standard_subscribers: Number(standardSubRow?.cnt ?? 0),
+        premium_subscribers: Number(premiumSubRow?.cnt ?? 0),
+        expiring_soon: Number(expiringSoonRow?.cnt ?? 0),
         total_events: Number(eventsRow?.cnt ?? 0),
         total_photographs: Number(mediaRow?.cnt ?? 0),
         total_storage_bytes: Number(mediaRow?.bytes ?? 0),
         pending_payment_verifications: Number(pendingPayRow?.cnt ?? 0),
+        pending_plan_requests: Number(pendingPayRow?.cnt ?? 0),
         verified_payments: Number(verifiedPayRow?.cnt ?? 0),
         refunds_pending: Number(pendingRefundRow?.cnt ?? 0),
         recent_activities: recentAudit,
@@ -368,25 +412,60 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const q = (c.req.query('q') ?? '').trim().toLowerCase();
+    const filter = (c.req.query('filter') ?? 'all').trim().toLowerCase();
     const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 50)));
-    const where = q ? `WHERE LOWER(pr.email) LIKE $1 OR LOWER(ph.display_name) LIKE $1` : '';
-    const params = q ? [`%${q}%`, limit] : [limit];
-    const items = await appCtx.db.query(
-      `SELECT ph.id, ph.profile_id, pr.email, pr.full_name, ph.display_name, ph.status, ph.created_at,
+    const offset = Math.max(0, Number(c.req.query('offset') ?? 0));
+
+    const where = q
+      ? `WHERE LOWER(pr.email) LIKE $1 OR LOWER(ph.display_name) LIKE $1 OR LOWER(COALESCE(pr.full_name, '')) LIKE $1`
+      : '';
+    const params = q ? [`%${q}%`] : [];
+    const rows = await appCtx.db.query<Record<string, unknown>>(
+      `SELECT ph.id, ph.profile_id, pr.email, pr.full_name, ph.display_name, ph.status, ph.created_at, ph.updated_at,
               gdc.status AS drive_status, gdc.google_account_email,
               (SELECT COUNT(*) FROM events e WHERE e.photographer_id = ph.id AND e.deleted_at IS NULL) AS event_count,
               (SELECT COUNT(*) FROM photo_assets pa WHERE pa.photographer_id = ph.id AND pa.deleted_at IS NULL) AS photo_count,
               (SELECT COALESCE(SUM(pa.byte_size), 0) FROM photo_assets pa WHERE pa.photographer_id = ph.id AND pa.deleted_at IS NULL) AS storage_bytes,
-              (SELECT s.status FROM subscriptions s WHERE s.photographer_id = ph.id ORDER BY s.created_at DESC LIMIT 1) AS subscription_status,
-              (SELECT pl.name FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.photographer_id = ph.id ORDER BY s.created_at DESC LIMIT 1) AS plan_name
+              (SELECT s.status FROM subscriptions s WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS subscription_status,
+              (SELECT s.is_trial FROM subscriptions s WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS is_trial,
+              (SELECT s.trial_ends_at FROM subscriptions s WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS trial_ends_at,
+              (SELECT s.current_period_end FROM subscriptions s WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS current_period_end,
+              (SELECT pl.name FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS plan_name,
+              (SELECT pl.slug FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id WHERE s.photographer_id = ph.id ORDER BY CASE WHEN s.status IN ('ACTIVE', 'TRIAL', 'PAST_DUE', 'GRACE_PERIOD') THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1) AS plan_slug,
+              (SELECT prq.status FROM payment_requests prq WHERE prq.photographer_id = ph.id AND prq.status IN ('PENDING_PAYMENT', 'SUBMITTED_FOR_VERIFICATION', 'UNDER_REVIEW') ORDER BY prq.created_at DESC LIMIT 1) AS pending_request_status
        FROM photographers ph
        JOIN profiles pr ON pr.id = ph.profile_id
        LEFT JOIN google_drive_connections gdc ON gdc.photographer_id = ph.id
        ${where}
-       ORDER BY ph.created_at DESC LIMIT ${q ? '$2' : '$1'}`,
+       ORDER BY ph.created_at DESC`,
       params,
     );
-    return c.json({ ok: true, data: { items } });
+
+    const nowMs = Date.now();
+    const soonMs = nowMs + 5 * 86_400_000;
+    const filtered = rows.filter((r) => {
+      const subSt = String(r.subscription_status ?? '');
+      const slug = String(r.plan_slug ?? '');
+      const isTrial = Boolean(r.is_trial);
+      const endMs = r.current_period_end ? Date.parse(String(r.current_period_end)) : NaN;
+      if (filter === 'trial_active') return subSt === 'TRIAL' && (!Number.isFinite(endMs) || endMs > nowMs);
+      if (filter === 'trial_expired') return (subSt === 'EXPIRED' && isTrial) || (subSt === 'TRIAL' && Number.isFinite(endMs) && endMs <= nowMs);
+      if (filter === 'mini') return slug === 'mini-monthly' && subSt === 'ACTIVE';
+      if (filter === 'standard') return slug === 'standard-monthly' && subSt === 'ACTIVE';
+      if (filter === 'premium') return slug === 'premium-monthly' && subSt === 'ACTIVE';
+      if (filter === 'payment_pending') return Boolean(r.pending_request_status);
+      if (filter === 'expiring_soon') return (subSt === 'ACTIVE' || subSt === 'TRIAL') && Number.isFinite(endMs) && endMs > nowMs && endMs <= soonMs;
+      if (filter === 'inactive') return String(r.status) !== 'active' || subSt === 'EXPIRED' || subSt === 'CANCELLED';
+      return true;
+    });
+
+    return c.json({
+      ok: true,
+      data: {
+        items: filtered.slice(offset, offset + limit),
+        total: filtered.length,
+      },
+    });
   });
 
   app.get('/customers/:photographerId', async (c) => {
@@ -435,6 +514,210 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
         metadata: { plan_id: parsed.data.plan_id },
         ip: getClientIp(c),
       });
+      return c.json({ ok: true, data: { entitlement } });
+    } catch (err) {
+      return handleErr(c, err);
+    }
+  });
+
+  app.post('/customers/:photographerId/activate-plan', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = activatePlanSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Please complete all required payment details.' } }, 400);
+    }
+
+    const phId = c.req.param('photographerId');
+    const customer = await appCtx.db.get<{ id: string }>(
+      `SELECT id FROM photographers WHERE id = $1`,
+      [phId],
+    );
+    if (!customer) {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Customer not found' } }, 404);
+    }
+
+    const plan = await plans.getPlanById(parsed.data.plan_id);
+    if (!plan || plan.is_trial) {
+      return c.json({ ok: false, error: { code: 'PLAN_NOT_FOUND', message: 'Please select Mini, Standard, or Premium.' } }, 404);
+    }
+
+    const amountPaise = Math.round(parsed.data.amount_inr * 100);
+    if (amountPaise !== plan.price_paise && !parsed.data.override_reason?.trim()) {
+      return c.json(
+        {
+          ok: false,
+          error: {
+            code: 'AMOUNT_MISMATCH',
+            message: `Expected ₹${(plan.price_paise / 100).toFixed(0)} for ${plan.name}. Provide an override reason to use a custom amount.`,
+          },
+        },
+        400,
+      );
+    }
+
+    const now = new Date().toISOString();
+    const noteSummary = [
+      `Method: ${parsed.data.payment_method}`,
+      parsed.data.transaction_ref ? `Ref: ${parsed.data.transaction_ref}` : null,
+      `Date: ${parsed.data.payment_date}`,
+      parsed.data.override_reason ? `Override: ${parsed.data.override_reason}` : null,
+      parsed.data.admin_note ? parsed.data.admin_note : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    let paymentId = parsed.data.request_id ?? '';
+    let subscriptionResult: { subscriptionId: string; periodStart: string; periodEnd: string } | null = null;
+
+    await appCtx.db.transaction(async (tx) => {
+      const targetStatus = parsed.data.mode === 'verify_and_activate' ? 'VERIFIED' : 'UNDER_REVIEW';
+      if (paymentId) {
+        const existingReq = await tx.get<{ id: string }>(
+          `SELECT id FROM payment_requests WHERE id = $1 AND photographer_id = $2`,
+          [paymentId, phId],
+        );
+        if (!existingReq) paymentId = '';
+      }
+
+      if (paymentId) {
+        await tx.run(
+          `UPDATE payment_requests
+           SET plan_id = $1, expected_amount_paise = $2, status = $3, submitted_utr = COALESCE($4, submitted_utr),
+               payer_note = $5, verified_by = $6, verified_at = $7, updated_at = $8
+           WHERE id = $9`,
+          [
+            plan.id,
+            amountPaise,
+            targetStatus,
+            parsed.data.transaction_ref?.trim() || null,
+            noteSummary,
+            parsed.data.mode === 'verify_and_activate' ? actor.profileId : null,
+            parsed.data.mode === 'verify_and_activate' ? now : null,
+            now,
+            paymentId,
+          ],
+        );
+      } else {
+        paymentId = crypto.randomUUID();
+        const payRef = `MAN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const reqExpiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+        await tx.run(
+          `INSERT INTO payment_requests
+             (id, payment_ref, photographer_id, plan_id, request_type, base_amount_paise, discount_paise,
+              expected_amount_paise, currency, payee_upi_id, payee_name, upi_uri, status, submitted_utr, payer_note,
+              verified_by, verified_at, expires_at, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, 'upgrade', $5, 0, $5, 'INR', $6, 'FLUXGET Manual', 'manual://admin', $7, $8, $9, $10, $11, $12, $13, $13)`,
+          [
+            paymentId,
+            payRef,
+            phId,
+            plan.id,
+            amountPaise,
+            parsed.data.payment_method,
+            targetStatus,
+            parsed.data.transaction_ref?.trim() || null,
+            noteSummary,
+            parsed.data.mode === 'verify_and_activate' ? actor.profileId : null,
+            parsed.data.mode === 'verify_and_activate' ? now : null,
+            reqExpiresAt,
+            now,
+          ],
+        );
+      }
+
+      if (parsed.data.mode === 'verify_and_activate') {
+        subscriptionResult = await plans.activateOrExtendPaidTx(tx, {
+          photographerId: phId,
+          plan,
+          actorProfileId: actor.profileId,
+          reason: noteSummary || `Verified ${parsed.data.payment_method} payment`,
+          isUpgradeOrChange: true,
+        });
+        await tx.run(
+          `UPDATE payment_requests SET subscription_id = $1, updated_at = $2 WHERE id = $3`,
+          [subscriptionResult.subscriptionId, now, paymentId],
+        );
+        // Mark any other pending request for this customer as cancelled so no stale pending items remain
+        await tx.run(
+          `UPDATE payment_requests SET status = 'CANCELLED', updated_at = $1
+           WHERE photographer_id = $2 AND id != $3 AND status = 'PENDING_PAYMENT'`,
+          [now, phId, paymentId],
+        );
+      }
+    });
+
+    await writeAuditLog(appCtx, {
+      actorProfileId: actor.profileId,
+      actorRole: 'admin',
+      action: parsed.data.mode === 'verify_and_activate' ? 'admin.payment.verify_and_activate' : 'admin.payment.received',
+      resourceType: 'photographer',
+      resourceId: phId,
+      metadata: { plan_slug: plan.slug, amount_paise: amountPaise, payment_id: paymentId },
+      ip: getClientIp(c),
+    });
+
+    const entitlement = await plans.getEntitlement(phId);
+    return c.json({
+      ok: true,
+      data: {
+        activated: parsed.data.mode === 'verify_and_activate',
+        payment_id: paymentId,
+        subscription: subscriptionResult,
+        entitlement,
+      },
+    });
+  });
+
+  app.post('/customers/:photographerId/status', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = customerStatusSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid status' } }, 400);
+    }
+    const phId = c.req.param('photographerId');
+    const row = await appCtx.db.get<{ id: string; profile_id: string }>(
+      `SELECT id, profile_id FROM photographers WHERE id = $1`,
+      [phId],
+    );
+    if (!row) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Customer not found' } }, 404);
+    if (row.profile_id === actor.profileId) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'You cannot suspend your own account' } }, 403);
+    }
+    const now = new Date().toISOString();
+    await appCtx.db.run(
+      `UPDATE photographers SET status = $1, suspended_at = $2, updated_at = $3 WHERE id = $4`,
+      [parsed.data.status, parsed.data.status === 'suspended' ? now : null, now, phId],
+    );
+    await writeAuditLog(appCtx, {
+      actorProfileId: actor.profileId,
+      actorRole: 'admin',
+      action: parsed.data.status === 'suspended' ? 'admin.customer.suspend' : 'admin.customer.restore',
+      resourceType: 'photographer',
+      resourceId: phId,
+      metadata: { reason: parsed.data.reason ?? '' },
+      ip: getClientIp(c),
+    });
+    return c.json({ ok: true, data: { photographer_id: phId, status: parsed.data.status } });
+  });
+
+  app.post('/customers/:photographerId/cancel', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const phId = c.req.param('photographerId');
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: string };
+    try {
+      await plans.cancelSubscription(phId, actor.profileId, body.reason?.trim() || 'Cancelled by admin');
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.subscription.cancel',
+        resourceType: 'photographer',
+        resourceId: phId,
+        ip: getClientIp(c),
+      });
+      const entitlement = await plans.getEntitlement(phId);
       return c.json({ ok: true, data: { entitlement } });
     } catch (err) {
       return handleErr(c, err);

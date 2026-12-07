@@ -7,6 +7,7 @@ import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { authenticateBridgeForAlbum } from '../services/c2c/c2c.service.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
 import { EventCleanupService } from '../services/albums/event-cleanup.service.ts';
+import { guestDesignSchema } from '../services/albums/guest-design.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
@@ -30,6 +31,7 @@ const createAlbumSchema = z.object({
   drive_retention_action: z.enum(['keep', 'trash']).default('keep'),
   retention_days: z.number().int().min(1).max(3650).default(365),
   existing_drive_folder_id: z.string().min(4).max(200).optional(),
+  guest_design: guestDesignSchema.optional(),
 });
 
 const updateAlbumSchema = z.object({
@@ -60,6 +62,7 @@ const uploadInitSchema = z.object({
 
 const batchIdsSchema = z.object({
   file_ids: z.array(z.string().uuid()).min(1).max(200),
+  mode: z.enum(['remove_from_album', 'delete_permanently']).optional(),
 });
 
 const qrSchema = z.object({
@@ -209,6 +212,24 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
   app.patch('/update', (c) => handleUpdate(c));
   app.patch('/:albumId', (c) => handleUpdate(c, c.req.param('albumId')));
+  app.patch('/:albumId/guest-design', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = guestDesignSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Please check your design settings and try again.' } }, 400);
+    }
+    const res = await albums.updateGuestDesign(
+      actor.photographerId,
+      c.req.param('albumId'),
+      parsed.data,
+      resolveGalleryBaseUrl(c, appCtx),
+    );
+    if ('error' in res) {
+      return c.json({ ok: false, error: { code: res.code, message: res.error } }, res.status);
+    }
+    return c.json({ ok: true, data: { album: res.album, event: res.album } });
+  });
   app.patch('/:albumId/visibility', async (c) => {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
@@ -315,6 +336,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
         actor.photographerId,
         albumId,
         assets.map((a) => a.id),
+        'delete_permanently',
       );
       await appCtx.db.run(`UPDATE events SET deleted_at = $1, updated_at = $1 WHERE id = $2`, [now, albumId]);
     } else {
@@ -423,11 +445,25 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     const actor = await authenticateActivePhotographer(c, appCtx);
     if (actor instanceof Response) return actor;
 
-    const res = await media.deleteMediaItems(actor.photographerId, c.req.param('albumId'), [c.req.param('fileId')]);
-    if (res.deletedCount === 0) {
-      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Media not found' } }, 404);
+    const rawBody = await c.req.json().catch(() => null) as { mode?: unknown } | null;
+    const rawMode = c.req.query('mode') ?? rawBody?.mode;
+    const mode = rawMode === 'delete_permanently' ? 'delete_permanently' : 'remove_from_album';
+
+    try {
+      const res = await media.deleteMediaItems(
+        actor.photographerId,
+        c.req.param('albumId'),
+        [c.req.param('fileId')],
+        mode,
+      );
+      if (res.deletedCount === 0) {
+        return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Media not found' } }, 404);
+      }
+      return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }
-    return c.json({ ok: true, data: { deleted_count: res.deletedCount } });
   });
 
   app.post('/:albumId/media/batch-delete', async (c) => {
@@ -437,8 +473,19 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
     }
-    const res = await media.deleteMediaItems(actor.photographerId, c.req.param('albumId'), parsed.data.file_ids);
-    return c.json({ ok: true, data: { deleted_count: res.deletedCount } });
+    const mode = parsed.data.mode ?? 'remove_from_album';
+    try {
+      const res = await media.deleteMediaItems(
+        actor.photographerId,
+        c.req.param('albumId'),
+        parsed.data.file_ids,
+        mode,
+      );
+      return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
+    }
   });
 
   app.post('/:albumId/media/batch-download', async (c) => {

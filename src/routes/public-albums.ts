@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { getClientIp, type AppContext } from '../context.ts';
 import { ALLOWED_IMAGE_MIMES, detectImageMime } from '../security/magic-bytes.ts';
 import { AlbumAccessService } from '../services/albums/album-access.service.ts';
+import { parseGuestDesignJson } from '../services/albums/guest-design.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -154,6 +155,21 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
       unlocked = !(check instanceof Response);
     }
 
+    const rawDesign = parseGuestDesignJson(row.guest_design_json);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const toPublicMediaUrl = (ref: string | null) => {
+      if (!ref) return null;
+      if (uuidRe.test(ref)) {
+        return `/api/public/albums/${encodeURIComponent(rawToken)}/media/${encodeURIComponent(ref)}/thumbnail`;
+      }
+      return ref;
+    };
+    const guestDesign = {
+      ...rawDesign,
+      cover_image_reference: toPublicMediaUrl(rawDesign.cover_image_reference),
+      photographer_logo_reference: toPublicMediaUrl(rawDesign.photographer_logo_reference),
+    };
+
     return c.json({
       ok: true,
       data: {
@@ -183,6 +199,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
           video_count: Number(counts?.video_count ?? 0),
           total_bytes: Number(counts?.total_bytes ?? 0),
           face_search_enabled: Boolean(fsSetting?.enabled),
+          guest_design: guestDesign,
         },
       },
     });

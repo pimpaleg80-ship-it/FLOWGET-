@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
+import { GuestExperienceView } from '../components/guest-experience/GuestExperienceView.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
+import { DEFAULT_GUEST_DESIGN, resolveGuestThemeVars } from '../data/guestDesign.ts';
 import * as publicAlbumService from '../services/publicAlbumService.ts';
 import '../studio.css';
 
@@ -59,6 +61,7 @@ export function PublicAlbumPage() {
   const [selfieBusy, setSelfieBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  const [viewStage, setViewStage] = useState<'cover' | 'gallery'>('cover');
 
   useEffect(() => {
     document.documentElement.style.backgroundColor = '#ffffff';
@@ -340,13 +343,66 @@ export function PublicAlbumPage() {
     else setSelectedIds(new Set(displayedItems.map((i) => i.id)));
   };
 
+  const guestDesign = { ...DEFAULT_GUEST_DESIGN, ...(album.guest_design ?? {}) };
+  const themeVars = resolveGuestThemeVars(guestDesign);
+  const imageItems = items.filter((i) => i.media_type === 'image');
+  const firstImageThumb = imageItems[0]?.preview_url || imageItems[0]?.thumbnail_url || null;
+  const coverImageUrl = guestDesign.cover_image_reference || album.cover_thumbnail_url || firstImageThumb;
+  const logoImageUrl = guestDesign.photographer_logo_reference || null;
+
+  if (viewStage === 'cover') {
+    return (
+      <div className="fixed inset-0 z-40">
+        <GuestExperienceView
+          design={guestDesign}
+          albumTitle={album.title}
+          eventDate={album.event_date}
+          coverImageUrl={coverImageUrl}
+          logoImageUrl={logoImageUrl}
+          previewPhotos={imageItems.slice(0, 12).map((m) => ({
+            id: m.id,
+            url: m.preview_url || m.thumbnail_url,
+            alt: m.original_filename,
+          }))}
+          mode="cover"
+          onExploreGallery={() => setViewStage('gallery')}
+        />
+      </div>
+    );
+  }
+
+  const galleryContainerClass =
+    guestDesign.gallery_layout === 'grid'
+      ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
+      : guestDesign.gallery_layout === 'featured'
+        ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4'
+        : guestDesign.gallery_layout === 'editorial'
+          ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+          : 'columns-2 gap-2.5 space-y-2.5 sm:columns-3 md:columns-4 xl:columns-5';
+
   return (
-    <div className="fg-studio min-h-screen">
-      <header className="fg-nav">
+    <div
+      className="fg-studio min-h-screen"
+      style={{
+        backgroundColor: themeVars.bg,
+        color: themeVars.text,
+        '--maroon': themeVars.accent,
+      } as React.CSSProperties}
+    >
+      <header className="fg-nav" style={{ backgroundColor: themeVars.surface }}>
         <div className="fg-wrap flex min-h-[64px] flex-wrap items-center justify-between gap-3 py-2.5">
-          <Link to="/" className="fg-logo">
-            FLUX<b>GET</b>
-          </Link>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setViewStage('cover')}
+              className="fg-btn !px-3 !py-1.5 !text-[12px]"
+            >
+              &larr; Cover
+            </button>
+            <Link to="/" className="fg-logo">
+              FLUX<b>GET</b>
+            </Link>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {album.upload_enabled && (
               <label className="fg-btn flex cursor-pointer items-center gap-1.5 !px-3.5 !py-2 !text-[13px]">
@@ -585,16 +641,22 @@ export function PublicAlbumPage() {
             </div>
           ) : displayedItems.length > 0 ? (
             <>
-              <div className="columns-2 gap-2.5 space-y-2.5 sm:columns-3 md:columns-4 xl:columns-5">
+              <div className={galleryContainerClass}>
                 {displayedItems.map((item, idx) => {
                   const isVideo = item.media_type === 'video' || item.mime_type.startsWith('video/');
                   const isSelected = selectedIds.has(item.id);
                   const thumbSrc = item.thumbnail_url || item.preview_url;
+                  const featuredHeroClass =
+                    guestDesign.gallery_layout === 'featured' && idx === 0
+                      ? 'col-span-2 sm:col-span-2 sm:row-span-2'
+                      : guestDesign.gallery_layout === 'editorial' && idx % 3 === 2
+                        ? 'sm:col-span-2'
+                        : '';
 
                   return (
                     <article
                       key={item.id}
-                      className="group relative break-inside-avoid overflow-hidden rounded-2xl border bg-white"
+                      className={`group relative break-inside-avoid overflow-hidden rounded-2xl border bg-white ${featuredHeroClass}`.trim()}
                       style={{
                         borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
                         borderWidth: isSelected ? '2px' : '1.5px',

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Archive, CheckCircle2, MapPin, RotateCcw, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Eye, MapPin, MessageCircle, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import type {
   CreateEventInput,
   MediaQueryOptions,
@@ -11,14 +11,19 @@ import type {
   UploadProgressItem,
 } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
+import { buildWhatsAppContactUrl } from '../../shared/utils/whatsapp.ts';
 import { AlbumSettingsPanel } from '../components/AlbumSettingsPanel.tsx';
 import { DriveConnectionCard } from '../components/DriveConnectionCard.tsx';
 import { EventPhotoGrid } from '../components/EventPhotoGrid.tsx';
 import { EventQrCard } from '../components/EventQrCard.tsx';
 import { EventSidebar } from '../components/EventSidebar.tsx';
 import { EventUploadDropzone } from '../components/EventUploadDropzone.tsx';
+import { GuestExperienceDesigner } from '../components/guest-experience/GuestExperienceDesigner.tsx';
+import { GuestExperienceView } from '../components/guest-experience/GuestExperienceView.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
+import { PhotoDeleteDialog, type PhotoDeleteMode } from '../components/PhotoDeleteDialog.tsx';
 import { StudioHeader } from '../components/StudioHeader.tsx';
+import { DEFAULT_GUEST_DESIGN, TIER_LABEL } from '../data/guestDesign.ts';
 import { useStudioAuth } from '../hooks/useStudioAuth.ts';
 import * as billingService from '../services/billingService.ts';
 import type { EventMemberDto, StudioEntitlement } from '../services/billingService.ts';
@@ -40,6 +45,9 @@ export function StudioPage() {
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaQuery, setMediaQuery] = useState<MediaQueryOptions>({ page: 1, limit: 40, type: 'all', sort: 'newest', q: '' });
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [guestDesignerOpen, setGuestDesignerOpen] = useState(false);
+  const [guestPreviewOpen, setGuestPreviewOpen] = useState(false);
+  const [guestPreviewMode, setGuestPreviewMode] = useState<'cover' | 'gallery'>('cover');
   const [queue, setQueue] = useState<UploadProgressItem[]>([]);
   const [notice, setNotice] = useState<string | null>(() => {
     const d = searchParams.get('drive');
@@ -51,10 +59,20 @@ export function StudioPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteDriveFiles, setDeleteDriveFiles] = useState(false);
   const [entitlement, setEntitlement] = useState<StudioEntitlement | null>(null);
+  const [entitlementLoading, setEntitlementLoading] = useState(true);
   const [members, setMembers] = useState<EventMemberDto[]>([]);
   const [memberEmail, setMemberEmail] = useState('');
   const [cleanupJobs, setCleanupJobs] = useState<studioService.CleanupJobSummary[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [deleteTarget, setDeleteTarget] = useState<{
+    fileIds: string[];
+    label: string;
+    onSuccess?: () => void;
+  } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [requestBusySlug, setRequestBusySlug] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
@@ -104,22 +122,65 @@ export function StudioPage() {
     Promise.all([
       studioService.fetchDriveStatus(auth.session, false),
       studioService.listStudioEvents(auth.session),
+      billingService.fetchEntitlement(auth.session),
       studioService.fetchCleanupJobs(auth.session),
     ])
-      .then(([d, list, cJobs]) => {
+      .then(([d, list, ent, cJobs]) => {
         if (!active) return;
         setDrive(d);
         setEvents(list);
+        setEntitlement(ent);
+        setEntitlementLoading(false);
         setCleanupJobs(cJobs);
+        setNowMs(Date.now());
         setSelectedId((prev) => (prev && list.some((e) => e.id === prev) ? prev : (list[0]?.id ?? null)));
       })
       .catch((err) => {
-        if (active) flash(err instanceof Error ? err.message : 'Failed to load Studio');
+        if (active) {
+          setEntitlementLoading(false);
+          flash(err instanceof Error ? err.message : 'Failed to load Studio');
+        }
       });
     return () => {
       active = false;
     };
   }, [auth.session, flash]);
+
+  useEffect(() => {
+    if (!auth.session) return;
+    const session = auth.session;
+    const syncEntitlement = () => {
+      if (document.visibilityState === 'hidden') return;
+      void billingService.fetchEntitlement(session).then((ent) => {
+        if (ent) {
+          setEntitlement(ent);
+          setEntitlementLoading(false);
+          setNowMs(Date.now());
+        }
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncEntitlement();
+    };
+    window.addEventListener('focus', syncEntitlement);
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(syncEntitlement, 15000);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('fluxget-subscription-sync');
+        bc.onmessage = () => syncEntitlement();
+      }
+    } catch {
+      bc = null;
+    }
+    return () => {
+      window.removeEventListener('focus', syncEntitlement);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+      bc?.close();
+    };
+  }, [auth.session]);
 
   const fetchMediaPage = useCallback(
     async (albumId: string, query: MediaQueryOptions, append = false) => {
@@ -291,15 +352,40 @@ export function StudioPage() {
     flash('Album updated');
   };
 
-  const handleDeleteBatch = async (fileIds: string[], label: string) => {
-    if (!activeEvent) return;
-    await studioService.deleteStudioMediaBatch(activeSession, activeEvent.id, fileIds);
-    setLightboxIndex(null);
-    await Promise.all([
-      fetchMediaPage(activeEvent.id, { ...mediaQuery, page: 1 }, false),
-      loadWorkspace(false),
-    ]);
-    flash(`Deleted ${label}`);
+  const handleRequestDelete = (fileIds: string[], label: string, onSuccess?: () => void) => {
+    if (!activeEvent || fileIds.length === 0) return;
+    setDeleteError(null);
+    setDeleteTarget({ fileIds, label, onSuccess });
+  };
+
+  const handleConfirmDelete = async (mode: PhotoDeleteMode) => {
+    if (!activeEvent || !deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await studioService.deleteStudioMediaBatch(activeSession, activeEvent.id, deleteTarget.fileIds, mode);
+      setLightboxIndex(null);
+      await Promise.all([
+        fetchMediaPage(activeEvent.id, { ...mediaQuery, page: 1 }, false),
+        loadWorkspace(false),
+      ]);
+      deleteTarget.onSuccess?.();
+      const targetLabel = deleteTarget.fileIds.length > 1 ? `${deleteTarget.fileIds.length} photos` : deleteTarget.label;
+      setDeleteTarget(null);
+      flash(
+        mode === 'delete_permanently'
+          ? `Deleted ${targetLabel} permanently`
+          : `Removed ${targetLabel} from this album`,
+      );
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not complete deletion. Please try again.',
+      );
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   const isLive = activeEvent ? activeEvent.status === 'published' || activeEvent.status === 'active' : false;
@@ -356,57 +442,167 @@ export function StudioPage() {
         />
 
         <section
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-[13px]"
-          style={{ background: 'var(--bg-2)' }}
+          className="grid gap-3 rounded-2xl border p-4 text-[13px]"
+          style={{ borderColor: '#EEE6E9', background: '#FAF8F8' }}
         >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
-              style={{
-                background: entitlement?.subscription ? 'var(--success-bg)' : 'var(--surface)',
-                color: entitlement?.subscription ? 'var(--success)' : 'var(--text)',
-              }}
-            >
-              {entitlement?.subscription
-                ? `${entitlement.plan?.name ?? 'Plan'} · ${entitlement.subscription.status}`
-                : 'No Active Plan'}
-            </span>
-            {entitlement && (
-              <span style={{ color: 'var(--muted)' }}>
-                Events: <strong style={{ color: 'var(--text)' }}>{entitlement.usage.events_total}</strong>
-                {entitlement.plan ? ` / ${entitlement.plan.event_limit}` : ''} · Media:{' '}
-                <strong style={{ color: 'var(--text)' }}>{entitlement.usage.media_count}</strong>
-                {entitlement.subscription?.current_period_end && (
-                  <> · Ends {entitlement.subscription.current_period_end.slice(0, 10)}</>
+          {(() => {
+            const sub = entitlement?.subscription ?? null;
+            const plan = entitlement?.plan ?? null;
+            const isTrial = Boolean(sub?.is_trial || plan?.is_trial);
+            const isExpired = sub?.status === 'EXPIRED' || sub?.status === 'CANCELLED' || sub?.status === 'SUSPENDED';
+            const endMs = sub?.current_period_end ? Date.parse(sub.current_period_end) : NaN;
+            const daysLeft = Number.isFinite(endMs) ? Math.max(0, Math.ceil((endMs - nowMs) / 86_400_000)) : null;
+            const retentionDays = entitlement?.album_retention_days ?? (isTrial ? 14 : 15);
+            const pending = entitlement?.pending_request ?? null;
+
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="grid gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[15px]" style={{ color: '#241B1E' }}>
+                        {entitlementLoading && !sub
+                          ? 'Checking your subscription…'
+                          : !sub
+                            ? 'Free Trial Available'
+                            : isExpired
+                              ? 'Your subscription has expired.'
+                              : isTrial
+                                ? 'Your Free Trial'
+                                : `Your Current Plan · ${plan?.name ?? 'Active'}`}
+                      </strong>
+                      {sub && (
+                        <span
+                          className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
+                          style={{
+                            background: isExpired ? '#fff1f2' : 'var(--success-bg)',
+                            color: isExpired ? '#9f1239' : 'var(--success)',
+                          }}
+                        >
+                          {isExpired ? sub.status : isTrial ? 'Trial Active' : 'Active'}
+                        </span>
+                      )}
+                    </div>
+
+                    {sub && plan && !isExpired && isTrial && (
+                      <p className="m-0 text-[12.5px]" style={{ color: '#82777C' }}>
+                        {daysLeft !== null ? `${daysLeft} day${daysLeft === 1 ? '' : 's'} remaining · ` : ''}
+                        Max 1 album ({entitlement?.usage.events_total ?? 0}/1 used) · Max 6 images ({entitlement?.usage.media_count ?? 0}/6 used)
+                      </p>
+                    )}
+
+                    {sub && plan && !isExpired && !isTrial && (
+                      <p className="m-0 text-[12.5px]" style={{ color: '#82777C' }}>
+                        ₹{plan.price_inr}/month · {retentionDays}-day gallery access per album
+                        {daysLeft !== null ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} remaining` : ''}
+                        {sub.current_period_end ? ` (Expires ${sub.current_period_end.slice(0, 10)})` : ''}
+                      </p>
+                    )}
+
+                    {sub && isExpired && (
+                      <p className="m-0 text-[12.5px]" style={{ color: '#9f1239' }}>
+                        {isTrial
+                          ? 'Your free trial has ended. Choose a plan to continue creating new galleries.'
+                          : `Previous plan: ${plan?.name ?? 'Studio'} (ended ${sub.current_period_end.slice(0, 10)}). Your existing galleries remain preserved.`}
+                      </p>
+                    )}
+
+                    {pending && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] font-medium" style={{ color: '#790D32' }}>
+                        <span>
+                          Plan request awaiting payment verification: <strong>{pending.plan_name ?? 'Monthly Plan'}</strong> (₹
+                          {Math.round((pending.expected_amount_paise || 0) / 100)}/mo)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!sub && (
+                      <button
+                        type="button"
+                        className="fg-btn !bg-white !px-3.5 !py-1.5 !text-[12.5px]"
+                        onClick={() =>
+                          void billingService
+                            .startFreeTrial(activeSession)
+                            .then((next) => {
+                              setEntitlement(next);
+                              flash('14-day Free Trial started (1 album, up to 6 images)');
+                            })
+                            .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
+                        }
+                      >
+                        Start Free Trial
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="fg-btn pri !px-4 !py-1.5 !text-[12.5px]"
+                      onClick={() => setUpgradeOpen((v) => !v)}
+                    >
+                      {isTrial || isExpired || !sub ? 'Upgrade Plan' : 'Manage Subscription'}
+                    </button>
+                    <a
+                      href={buildWhatsAppContactUrl(
+                        `Hi FLUXGET, I'm using ${activeSession.email} and want help activating my studio plan.`,
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="fg-btn inline-flex items-center gap-1.5 !bg-white !px-3.5 !py-1.5 !text-[12.5px]"
+                    >
+                      <MessageCircle size={14} aria-hidden="true" />
+                      WhatsApp Support
+                    </a>
+                  </div>
+                </div>
+
+                {upgradeOpen && (
+                  <div className="grid gap-3 border-t pt-3 sm:grid-cols-3" style={{ borderColor: '#EEE6E9' }}>
+                    {[
+                      { slug: 'mini-monthly', name: 'Mini', price: 199, days: 7 },
+                      { slug: 'standard-monthly', name: 'Standard', price: 399, days: 15 },
+                      { slug: 'premium-monthly', name: 'Premium', price: 599, days: 30 },
+                    ].map((tier) => (
+                      <div
+                        key={tier.slug}
+                        className="flex flex-col justify-between gap-2 rounded-xl border bg-white p-3.5"
+                        style={{ borderColor: '#EEE6E9' }}
+                      >
+                        <div>
+                          <div className="flex items-baseline justify-between">
+                            <strong className="text-[14px]" style={{ color: '#790D32' }}>{tier.name}</strong>
+                            <span className="text-[14px] font-bold">₹{tier.price}/mo</span>
+                          </div>
+                          <div className="mt-1 text-[12px]" style={{ color: '#82777C' }}>
+                            Unlimited events · {tier.days} days gallery access
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={requestBusySlug !== null}
+                          onClick={() => {
+                            setRequestBusySlug(tier.slug);
+                            void billingService
+                              .submitPlanRequest(activeSession, tier.slug)
+                              .then((next) => {
+                                setEntitlement(next);
+                                setUpgradeOpen(false);
+                                flash(`${tier.name} request submitted — contact us on WhatsApp to complete manual payment`);
+                              })
+                              .catch((err) => flash(err instanceof Error ? err.message : 'Could not submit plan request'))
+                              .finally(() => setRequestBusySlug(null));
+                          }}
+                          className="fg-btn pri w-full justify-center !py-1.5 !text-[12.5px] disabled:opacity-50"
+                        >
+                          {requestBusySlug === tier.slug ? 'Submitting…' : `Request ${tier.name}`}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </span>
-            )}
-            {entitlement?.block_reason && (
-              <span className="font-semibold text-rose-700">{entitlement.block_reason}</span>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {!entitlement?.subscription && (
-              <button
-                type="button"
-                className="fg-btn !bg-white !px-3.5 !py-1.5 !text-[12.5px]"
-                onClick={() =>
-                  void billingService
-                    .startFreeTrial(activeSession)
-                    .then((next) => {
-                      setEntitlement(next);
-                      flash('14-day Free Trial started (1 event included)');
-                    })
-                    .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
-                }
-              >
-                Start Free Trial
-              </button>
-            )}
-            <Link to="/checkout" className="fg-btn pri !px-4 !py-1.5 !text-[12.5px]">
-              Upgrade / Renew via UPI
-            </Link>
-          </div>
+              </>
+            );
+          })()}
         </section>
 
         <div className="grid items-start gap-7 lg:grid-cols-[290px_minmax(0,1fr)]">
@@ -499,6 +695,25 @@ export function StudioPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="fg-btn flex items-center gap-1.5 !border-[#F2DCE4] !bg-[#FCEEF2] !px-3.5 !py-2 !text-[13px] !font-bold !text-[#890D32] hover:!bg-[#f8dce5]"
+                      onClick={() => setGuestDesignerOpen(true)}
+                    >
+                      <Sparkles size={14} aria-hidden="true" />
+                      Customize Guest View
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
+                      onClick={() => {
+                        setGuestPreviewMode('cover');
+                        setGuestPreviewOpen(true);
+                      }}
+                    >
+                      <Eye size={14} aria-hidden="true" />
+                      Preview as Guest
+                    </button>
                     <AlbumSettingsPanel album={activeEvent} onSave={handleUpdateAlbum} />
                     {!isLive && activeEvent.status !== 'archived' && (
                       <button
@@ -554,9 +769,15 @@ export function StudioPage() {
                         Delete
                       </button>
                     ) : (
-                      <Link to="/checkout" className="fg-btn !px-3.5 !py-2 !text-[12.5px]">
-                        Upgrade to add/delete
-                      </Link>
+                      <a
+                        href={buildWhatsAppContactUrl('Hi FLUXGET, I want to upgrade my trial account to a full studio plan.')}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fg-btn inline-flex items-center gap-1.5 !px-3.5 !py-2 !text-[12.5px]"
+                      >
+                        <MessageCircle size={13} aria-hidden="true" />
+                        Upgrade on WhatsApp
+                      </a>
                     )}
                   </div>
                 </div>
@@ -643,6 +864,17 @@ export function StudioPage() {
                 <EventUploadDropzone
                   eventId={activeEvent.id}
                   queue={queue}
+                  trialInfo={
+                    entitlement?.subscription?.is_trial || entitlement?.plan?.is_trial
+                      ? {
+                          used: entitlement.usage.media_count,
+                          limit: Math.min(entitlement.plan?.media_limit ?? 6, 6),
+                          whatsappUrl: buildWhatsAppContactUrl(
+                            `Hi FLUXGET, I reached the 6-image trial limit (${activeSession.email}) and would like to activate a studio plan.`,
+                          ),
+                        }
+                      : null
+                  }
                   onUploadFiles={handleUploadFiles}
                   onCancelUpload={handleCancelUpload}
                   onRetryUpload={handleRetryUpload}
@@ -685,7 +917,7 @@ export function StudioPage() {
                 onLoadMore={() => setMediaQuery((prev) => ({ ...prev, page: (prev.page ?? 1) + 1 }))}
                 onRetryLoad={() => void fetchMediaPage(activeEvent.id, mediaQuery, false)}
                 onOpenItem={(idx) => setLightboxIndex(idx)}
-                onDeleteBatch={handleDeleteBatch}
+                onDeleteBatch={handleRequestDelete}
                 onDownloadSelected={async (ids) => {
                   try {
                     await studioService.downloadStudioZip(activeSession, activeEvent.id, activeEvent.name, ids);
@@ -779,9 +1011,103 @@ export function StudioPage() {
         canDelete
         onClose={() => setLightboxIndex(null)}
         onChangeIndex={(next) => setLightboxIndex(next)}
-        onDelete={(item) => void handleDeleteBatch([item.id], item.original_filename)}
+        onDelete={(item) => handleRequestDelete([item.id], item.original_filename)}
         onSetCover={(item) => void handleUpdateAlbum({ cover_file_id: item.id })}
       />
+
+      <PhotoDeleteDialog
+        key={deleteTarget?.fileIds.join(',') ?? 'closed'}
+        open={Boolean(deleteTarget)}
+        label={deleteTarget?.label ?? ''}
+        count={deleteTarget?.fileIds.length ?? 0}
+        busy={deleteBusy}
+        error={deleteError}
+        onClose={() => {
+          if (!deleteBusy) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {guestDesignerOpen && activeEvent && activeSession ? (
+        <GuestExperienceDesigner
+          key={activeEvent.id}
+          session={activeSession}
+          event={activeEvent}
+          photos={mediaItems}
+          entitlement={entitlement}
+          onSaved={(updatedEvent) => {
+            setEvents((prev) =>
+              prev.map((e) => (e.id === updatedEvent.id ? { ...e, ...updatedEvent } : e)),
+            );
+            flash('Guest experience saved');
+          }}
+          onPhotosChanged={(refreshed) => {
+            setMediaItems(refreshed);
+          }}
+          onRequestUpgrade={(requiredTier) => {
+            const url = buildWhatsAppContactUrl(
+              `Hi FLUXGET, I would like to upgrade to ${TIER_LABEL[requiredTier]} (${auth.session?.email ?? ''}) to unlock Guest Experience templates and customization.`,
+            );
+            window.open(url, '_blank', 'noopener,noreferrer');
+          }}
+          onClose={() => setGuestDesignerOpen(false)}
+        />
+      ) : null}
+
+      {guestPreviewOpen && activeEvent ? (
+        <div className="fixed inset-0 z-[60] flex justify-center bg-black/75">
+          <div className="relative h-full w-full lg:max-w-[460px]">
+            <div className="h-full w-full bg-white">
+              {(() => {
+                const d = { ...DEFAULT_GUEST_DESIGN, ...(activeEvent.guest_design ?? {}) };
+                const images = mediaItems.filter((m) => m.media_type === 'image');
+                const resolveUrl = (ref: string | null | undefined): string | null => {
+                  if (!ref) return null;
+                  if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('/')) {
+                    return ref;
+                  }
+                  const match = mediaItems.find((m) => m.id === ref);
+                  return match ? match.preview_url || match.thumbnail_url : null;
+                };
+                return (
+                  <GuestExperienceView
+                    design={d}
+                    albumTitle={activeEvent.name}
+                    eventDate={activeEvent.event_date}
+                    coverImageUrl={
+                      resolveUrl(d.cover_image_reference) ||
+                      activeEvent.cover_thumbnail_url ||
+                      images[0]?.preview_url ||
+                      images[0]?.thumbnail_url ||
+                      null
+                    }
+                    logoImageUrl={resolveUrl(d.photographer_logo_reference)}
+                    previewPhotos={images.slice(0, 12).map((m) => ({
+                      id: m.id,
+                      url: m.preview_url || m.thumbnail_url,
+                      alt: m.original_filename,
+                    }))}
+                    mode={guestPreviewMode}
+                    onExploreGallery={() => setGuestPreviewMode('gallery')}
+                    onBackToCover={() => setGuestPreviewMode('cover')}
+                  />
+                );
+              })()}
+            </div>
+            <button
+              type="button"
+              onClick={() => setGuestPreviewOpen(false)}
+              className="absolute bottom-4 right-4 z-[70] rounded-full bg-black/70 px-4 py-2 text-xs font-bold text-white shadow-lg"
+              aria-label="Close preview"
+            >
+              &#10005; Close
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

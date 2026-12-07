@@ -107,8 +107,14 @@ export const saasAdminApi = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(patch),
     }),
-  getCustomers: (q = '') =>
-    req<{ items: Array<Record<string, unknown>> }>(`/api/v1/admin/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  getCustomers: (q = '', filter = 'all', limit = 50, offset = 0) => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (filter && filter !== 'all') params.set('filter', filter);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    return req<{ items: Array<Record<string, unknown>>; total?: number }>(`/api/v1/admin/customers?${params.toString()}`);
+  },
   createUser: (body: {
     email: string;
     full_name: string;
@@ -121,16 +127,41 @@ export const saasAdminApi = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...body, activate_immediately: body.activate_immediately ?? true }),
     }),
-  assignCustomerPlan: (photographerId: string, plan_id: string) =>
+  assignCustomerPlan: (photographerId: string, plan_id: string, reason?: string) =>
     req(`/api/v1/admin/customers/${encodeURIComponent(photographerId)}/plan`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ plan_id }),
+      body: JSON.stringify({ plan_id, reason }),
+    }),
+  activateCustomerPlan: (
+    photographerId: string,
+    body: {
+      plan_id: string;
+      amount_inr: number;
+      payment_method: 'UPI' | 'Bank Transfer' | 'Cash' | 'Other';
+      transaction_ref?: string;
+      payment_date: string;
+      admin_note?: string;
+      override_reason?: string;
+      request_id?: string;
+      mode: 'payment_received' | 'verify_and_activate';
+    },
+  ) =>
+    req(`/api/v1/admin/customers/${encodeURIComponent(photographerId)}/activate-plan`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  cancelCustomerSubscription: (photographerId: string, reason?: string) =>
+    req(`/api/v1/admin/customers/${encodeURIComponent(photographerId)}/cancel`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason }),
     }),
   getCustomerDetail: (id: string) => req<Record<string, unknown>>(`/api/v1/admin/customers/${encodeURIComponent(id)}`),
   setCustomerStatus: (id: string, status: 'active' | 'suspended', reason?: string) =>
-    req(`/api/v1/admin/photographers/${encodeURIComponent(id)}/status`, {
-      method: 'PATCH',
+    req(`/api/v1/admin/customers/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ status, reason }),
     }),

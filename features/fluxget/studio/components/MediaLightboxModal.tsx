@@ -84,6 +84,8 @@ export function MediaLightboxModal({
       style={{
         paddingTop: 'env(safe-area-inset-top, 0px)',
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
       }}
       onClick={onClose}
     >
@@ -101,7 +103,7 @@ export function MediaLightboxModal({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {onSetCover && !isVideo && (
             <button
               type="button"
@@ -144,7 +146,7 @@ export function MediaLightboxModal({
       </div>
 
       <div
-        className="relative flex flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -167,10 +169,10 @@ export function MediaLightboxModal({
             controls
             playsInline
             autoPlay
-            className="max-h-[calc(100dvh-160px)] max-w-full rounded-xl bg-black shadow-2xl"
+            className="max-h-full max-w-full rounded-xl bg-black shadow-2xl"
           />
         ) : (
-          <div className="relative grid place-items-center">
+          <div className="relative flex h-full w-full items-center justify-center">
             {imgLoadedId !== item.id && (
               <div className="h-48 w-64 animate-pulse rounded-xl bg-white/10" aria-hidden="true" />
             )}
@@ -180,7 +182,7 @@ export function MediaLightboxModal({
               alt={item.original_filename}
               style={{ touchAction: 'pinch-zoom' }}
               onLoad={() => setImgLoadedId(item.id)}
-              className={`max-h-[calc(100dvh-160px)] max-w-full rounded-xl object-contain shadow-2xl ${
+              className={`max-h-full max-w-full rounded-xl object-contain shadow-2xl ${
                 imgLoadedId === item.id ? 'opacity-100' : 'absolute opacity-0'
               }`}
               onError={(e) => {

@@ -60,7 +60,60 @@ export class QrService {
         ? false
         : 0;
 
+    let reused: IssuedShareResult | null = null;
+
     await this.db.transaction(async (tx) => {
+      if (!input.revokeExisting) {
+        const existing = await tx.get<{
+          id: string;
+          token_prefix: string;
+          encrypted_token: string | null;
+          expires_at: string | null;
+          revoked_at: string | null;
+        }>(
+          `SELECT id, token_prefix, encrypted_token, expires_at, revoked_at
+           FROM event_access_tokens
+           WHERE event_id = $1 AND revoked_at IS NULL
+           ORDER BY token_version DESC
+           LIMIT 1`,
+          [input.albumId],
+        );
+        const notExpired = !existing?.expires_at || Date.parse(existing.expires_at) > Date.now();
+        if (existing?.encrypted_token && notExpired) {
+          try {
+            const existingRawToken = decryptCredential(existing.encrypted_token, this.config.encryptionKey);
+            const nextPinHash = input.pin !== undefined ? hashSecret(input.pin) : undefined;
+            const nextExpiresAt = input.expiresAt !== undefined ? input.expiresAt : existing.expires_at;
+            if (input.pin !== undefined || input.requireOtp !== undefined || input.expiresAt !== undefined) {
+              await tx.run(
+                `UPDATE event_access_tokens
+                 SET pin_hash = COALESCE($1, pin_hash),
+                     require_otp = CASE WHEN $2 IS NOT NULL THEN $2 ELSE require_otp END,
+                     expires_at = $3
+                 WHERE id = $4`,
+                [
+                  nextPinHash ?? null,
+                  input.requireOtp !== undefined ? requireOtp : null,
+                  nextExpiresAt,
+                  existing.id,
+                ],
+              );
+            }
+            reused = {
+              token_id: existing.id,
+              token: existingRawToken,
+              token_prefix: existing.token_prefix,
+              qr_url: this.buildPublicAlbumUrl(existingRawToken, input.galleryBaseUrl),
+              expires_at: nextExpiresAt,
+              share_status: 'active',
+            };
+            return;
+          } catch {
+            // Fall through to issue a fresh token if decryption fails
+          }
+        }
+      }
+
       const latest = await tx.get<{ max_v: number | null }>(
         `SELECT MAX(token_version) AS max_v FROM event_access_tokens WHERE event_id = $1`,
         [input.albumId],
@@ -95,6 +148,8 @@ export class QrService {
         ],
       );
     });
+
+    if (reused) return reused;
 
     return {
       token_id: tokenId,

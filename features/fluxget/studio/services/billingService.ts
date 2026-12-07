@@ -31,6 +31,17 @@ export interface StudioEntitlement {
     cancelled_at: string | null;
   } | null;
   plan: SaasPlan | null;
+  plan_key?: 'free_trial' | 'mini' | 'standard' | 'premium' | null;
+  album_retention_days?: number;
+  pending_request?: {
+    id: string;
+    plan_id: string;
+    plan_name: string | null;
+    plan_slug: string | null;
+    expected_amount_paise: number;
+    status: string;
+    created_at: string;
+  } | null;
   usage: {
     events_total: number;
     events_active: number;
@@ -107,10 +118,23 @@ export async function fetchPublicPlans(): Promise<SaasPlan[]> {
   return data.items;
 }
 
+export function broadcastSubscriptionSync(): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('fluxget-subscription-sync');
+      ch.postMessage({ type: 'updated', at: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // Ignore unsupported browser environments
+  }
+}
+
 export async function fetchEntitlement(session: StudioSession): Promise<StudioEntitlement | null> {
   const res = await fetch('/api/v1/billing/subscription', {
     headers: authHeaders(session),
     credentials: 'same-origin',
+    cache: 'no-store',
   });
   if (!res.ok) return null;
   const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: StudioEntitlement } | null;
@@ -124,6 +148,24 @@ export async function startFreeTrial(session: StudioSession): Promise<StudioEnti
     credentials: 'same-origin',
   });
   return readJson<StudioEntitlement>(res, 'Could not start free trial');
+}
+
+export async function submitPlanRequest(
+  session: StudioSession,
+  planId: string,
+  note?: string,
+): Promise<StudioEntitlement> {
+  const res = await fetch('/api/v1/billing/plan-requests', {
+    method: 'POST',
+    headers: { ...authHeaders(session), 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ plan_id: planId, note }),
+  });
+  const data = await readJson<{ entitlement: StudioEntitlement }>(
+    res,
+    'Could not submit plan request. Please try again.',
+  );
+  return data.entitlement;
 }
 
 export async function cancelCurrentSubscription(session: StudioSession): Promise<StudioEntitlement> {

@@ -27,6 +27,11 @@ export function resolveGalleryBaseUrl(c: Context, appCtx: AppContext): string {
   if (origin && origin.startsWith('http')) {
     return `${origin.replace(/\/$/, '')}/album`;
   }
+  const host = c.req.header('host');
+  if (host) {
+    const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https';
+    return `${proto}://${host}/album`;
+  }
   return appCtx.config.publicGalleryBaseUrl;
 }
 
@@ -55,13 +60,6 @@ export function createQrRoutes(appCtx: AppContext): Hono {
     }
 
     const baseUrl = resolveGalleryBaseUrl(c, appCtx);
-    if (!revokeExisting) {
-      const existing = await qr.getOwnerShareInfo(album.id, baseUrl);
-      if (existing.share_status === 'active' && existing.qr_url && !parsed.data.pin && !parsed.data.expires_at) {
-        return c.json({ ok: true, data: existing }, 200);
-      }
-    }
-
     const issued = await qr.issueShareToken({
       albumId: album.id,
       actorProfileId: actor.profileId,

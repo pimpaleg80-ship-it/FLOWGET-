@@ -411,7 +411,14 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
     );
     if (!photo) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Photo not found' } }, 404);
 
-    await media.deleteMediaItems(actor.photographerId, eventId, [photoId]);
+    const rawMode = c.req.query('mode');
+    const mode = rawMode === 'delete_permanently' ? 'delete_permanently' : 'remove_from_album';
+    try {
+      await media.deleteMediaItems(actor.photographerId, eventId, [photoId], mode);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
+    }
     await writeAuditLog(appCtx, {
       actorProfileId: actor.profileId,
       actorRole: 'photographer',

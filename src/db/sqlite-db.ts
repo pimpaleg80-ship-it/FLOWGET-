@@ -62,6 +62,7 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('events', 'cleanup_status', "TEXT NOT NULL DEFAULT 'none'");
     this.ensureColumn('events', 'cleanup_started_at', 'TEXT');
     this.ensureColumn('events', 'cleanup_completed_at', 'TEXT');
+    this.ensureColumn('events', 'guest_design_json', 'TEXT');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS event_cleanup_jobs (
         id TEXT PRIMARY KEY,

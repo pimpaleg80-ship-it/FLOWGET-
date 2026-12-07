@@ -11,7 +11,6 @@ import {
   Square,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
@@ -28,7 +27,7 @@ interface EventPhotoGridProps {
   onLoadMore: () => void;
   onRetryLoad: () => void;
   onOpenItem: (index: number) => void;
-  onDeleteBatch: (fileIds: string[], label: string) => Promise<void>;
+  onDeleteBatch: (fileIds: string[], label: string, onSuccess?: () => void) => void;
   onDownloadSelected: (fileIds: string[]) => Promise<void>;
   onSetCover?: (fileId: string) => Promise<void>;
 }
@@ -56,8 +55,6 @@ export function EventPhotoGrid({
   onSetCover,
 }: EventPhotoGridProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [confirmSingleId, setConfirmSingleId] = useState<string | null>(null);
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
   const visibleIds = new Set(items.map((i) => i.id));
@@ -162,42 +159,17 @@ export function EventPhotoGrid({
               <Download size={13} aria-hidden="true" />
               Download ZIP
             </button>
-            {confirmBulkDelete ? (
-              <>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  className="fg-btn pri flex items-center gap-1.5 !px-3.5 !py-1.5 !text-[12.5px]"
-                  onClick={() => {
-                    setBusyAction(true);
-                    void onDeleteBatch(activeSelected, `${activeSelected.length} files`)
-                      .then(() => {
-                        setSelectedIds(new Set());
-                        setConfirmBulkDelete(false);
-                      })
-                      .finally(() => setBusyAction(false));
-                  }}
-                >
-                  Confirm delete ({activeSelected.length})
-                </button>
-                <button
-                  type="button"
-                  className="fg-btn !px-3 !py-1.5 !text-[12.5px]"
-                  onClick={() => setConfirmBulkDelete(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="fg-btn flex items-center gap-1.5 !px-3.5 !py-1.5 !text-[12.5px]"
-                onClick={() => setConfirmBulkDelete(true)}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                Delete selected
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={busyAction}
+              className="fg-btn flex items-center gap-1.5 !px-3.5 !py-1.5 !text-[12.5px]"
+              onClick={() =>
+                onDeleteBatch(activeSelected, `${activeSelected.length} files`, () => setSelectedIds(new Set()))
+              }
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Delete selected
+            </button>
           </div>
         </div>
       )}
@@ -227,10 +199,9 @@ export function EventPhotoGrid({
         </div>
       ) : items.length > 0 ? (
         <>
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-4">
             {items.map((item, idx) => {
               const isSelected = selectedIds.has(item.id);
-              const pendingDelete = confirmSingleId === item.id;
               const isVideo = item.media_type === 'video' || item.mime_type.startsWith('video/');
               const isCover = coverFileId === item.id;
               const thumbSrc = item.thumbnail_url || item.preview_url;
@@ -269,14 +240,14 @@ export function EventPhotoGrid({
                     )}
 
                     {isVideo && (
-                      <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white">
                         <Play size={10} fill="currentColor" aria-hidden="true" />
                         {formatDuration(item.video_duration_ms)}
                       </span>
                     )}
                     {isCover && (
                       <span
-                        className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold"
+                        className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold"
                         style={{ background: '#790d32', color: '#ffffff' }}
                       >
                         <Star size={10} fill="currentColor" aria-hidden="true" />
@@ -313,61 +284,37 @@ export function EventPhotoGrid({
                       </div>
                     </div>
 
-                    {pendingDelete ? (
-                      <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {onSetCover && !isVideo && !isCover && (
                         <button
                           type="button"
-                          aria-label={`Confirm delete ${item.original_filename}`}
-                          onClick={() => {
-                            setConfirmSingleId(null);
-                            void onDeleteBatch([item.id], item.original_filename);
-                          }}
-                          className="fg-btn pri !grid h-7 w-7 place-items-center !p-0"
-                        >
-                          <Check size={13} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Cancel delete"
-                          onClick={() => setConfirmSingleId(null)}
-                          className="fg-btn !grid h-7 w-7 place-items-center !p-0"
-                        >
-                          <X size={13} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        {onSetCover && !isVideo && !isCover && (
-                          <button
-                            type="button"
-                            title="Set as album cover"
-                            aria-label={`Set ${item.original_filename} as album cover`}
-                            onClick={() => void onSetCover(item.id)}
-                            className="!grid h-7 w-7 place-items-center !rounded-full !border-0 !bg-transparent !p-0 hover:!bg-[var(--blush)]"
-                          >
-                            <Star size={13} aria-hidden="true" />
-                          </button>
-                        )}
-                        <a
-                          href={item.download_url}
-                          download={item.original_filename}
-                          title="Download original"
-                          aria-label={`Download ${item.original_filename}`}
-                          className="!grid h-7 w-7 place-items-center rounded-full hover:bg-[var(--blush)]"
-                          style={{ color: 'var(--maroon)' }}
-                        >
-                          <ExternalLink size={13} aria-hidden="true" />
-                        </a>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${item.original_filename}`}
-                          onClick={() => setConfirmSingleId(item.id)}
+                          title="Set as album cover"
+                          aria-label={`Set ${item.original_filename} as album cover`}
+                          onClick={() => void onSetCover(item.id)}
                           className="!grid h-7 w-7 place-items-center !rounded-full !border-0 !bg-transparent !p-0 hover:!bg-[var(--blush)]"
                         >
-                          <Trash2 size={13} aria-hidden="true" />
+                          <Star size={13} aria-hidden="true" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                      <a
+                        href={item.download_url}
+                        download={item.original_filename}
+                        title="Download original"
+                        aria-label={`Download ${item.original_filename}`}
+                        className="!grid h-7 w-7 place-items-center rounded-full hover:bg-[var(--blush)]"
+                        style={{ color: 'var(--maroon)' }}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                      </a>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${item.original_filename}`}
+                        onClick={() => onDeleteBatch([item.id], item.original_filename)}
+                        className="!grid h-7 w-7 place-items-center !rounded-full !border-0 !bg-transparent !p-0 hover:!bg-[var(--blush)]"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 </article>
               );

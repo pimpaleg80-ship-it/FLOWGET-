@@ -157,6 +157,27 @@ export async function updateStudioEvent(
   return json.data.album;
 }
 
+export async function updateAlbumGuestDesign(
+  session: StudioSession,
+  albumId: string,
+  design: import('../../shared/types/studio.ts').GuestExperienceDesign,
+): Promise<StudioEvent> {
+  const res = await fetch(`/api/albums/${albumId}/guest-design`, {
+    method: 'PATCH',
+    headers: { ...headers(session.token), 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(design),
+  });
+  const json = (await res.json().catch(() => null)) as {
+    data?: { album?: StudioEvent };
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !json?.data?.album) {
+    throw new Error(json?.error?.message ?? 'Could not save guest experience design.');
+  }
+  return json.data.album;
+}
+
 export async function publishStudioEvent(session: StudioSession, albumId: string): Promise<void> {
   const res = await fetch(`/api/albums/${albumId}/publish`, {
     method: 'POST',
@@ -310,6 +331,7 @@ export async function deleteStudioMediaBatch(
   session: StudioSession,
   albumId: string,
   fileIds: string[],
+  mode: 'remove_from_album' | 'delete_permanently' = 'remove_from_album',
 ): Promise<void> {
   if (fileIds.length === 0) return;
 
@@ -317,9 +339,18 @@ export async function deleteStudioMediaBatch(
     method: 'POST',
     headers: { ...headers(session.token), 'content-type': 'application/json' },
     credentials: 'same-origin',
-    body: JSON.stringify({ file_ids: fileIds }),
+    body: JSON.stringify({ file_ids: fileIds, mode }),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Delete failed'));
+  if (!res.ok) {
+    throw new Error(
+      await parseErrorMessage(
+        res,
+        mode === 'delete_permanently'
+          ? 'Could not permanently delete the photo. Please try again.'
+          : 'Could not remove the photo from this album. Please try again.',
+      ),
+    );
+  }
 }
 
 export async function downloadStudioZip(

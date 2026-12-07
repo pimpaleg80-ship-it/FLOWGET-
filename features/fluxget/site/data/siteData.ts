@@ -315,15 +315,27 @@ export const PRICING_DATA: Record<PricingPeriod, PricingTierGroup> = {
 export const PRICING_FAQS: readonly FaqItem[] = [
   {
     question: 'Do my guests need an account?',
-    answer: 'No. They scan the QR with their phone camera and open the Drive link directly.',
+    answer: 'No. Guests scan your QR code with any phone camera and open the gallery right away.',
   },
   {
     question: 'Where are my files stored?',
-    answer: 'In your own Google Drive. FLUXGET only creates and manages the QR and share links.',
+    answer: 'In your own Google Drive. FLUXGET connects to your Drive so your original photos stay in your account.',
+  },
+  {
+    question: 'What happens when my album expires?',
+    answer: 'When the plan window (7, 15, or 30 days) ends, the temporary FLUXGET gallery link closes and is removed from FLUXGET.',
+  },
+  {
+    question: 'Are my Google Drive photos deleted automatically?',
+    answer: 'No. Your original photos and folders in Google Drive remain untouched unless you explicitly choose to delete them.',
   },
   {
     question: 'Can I upgrade or switch plans?',
-    answer: 'Yes. Move from a day pass to monthly or yearly any time.',
+    answer: 'Yes. Message us on WhatsApp anytime to switch between Mini, Standard, and Premium monthly plans.',
+  },
+  {
+    question: 'Can I create unlimited events?',
+    answer: 'Yes. All monthly plans allow unlimited event creation. Retention applies separately to each published album.',
   },
 ];
 

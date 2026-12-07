@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -17,6 +18,11 @@ function handleErr(c: Context, err: unknown) {
 const validateCouponSchema = z.object({
   code: z.string().min(2).max(32),
   plan_id: z.string().min(1),
+});
+
+const planRequestSchema = z.object({
+  plan_id: z.string().min(1).max(80),
+  note: z.string().max(300).optional(),
 });
 
 export function createBillingRoutes(appCtx: AppContext): Hono {
@@ -55,6 +61,51 @@ export function createBillingRoutes(appCtx: AppContext): Hono {
     } catch (err) {
       return handleErr(c, err);
     }
+  });
+
+  app.post('/plan-requests', async (c) => {
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = planRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Please select a valid plan.' } }, 400);
+    }
+    const plan = await plans.getPlanById(parsed.data.plan_id);
+    if (!plan || !plan.is_active || plan.is_trial) {
+      return c.json({ ok: false, error: { code: 'PLAN_NOT_FOUND', message: 'Selected plan is unavailable.' } }, 404);
+    }
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const requestId = crypto.randomUUID();
+    const paymentRef = `REQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    await appCtx.db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE payment_requests SET status = 'CANCELLED', updated_at = $1
+         WHERE photographer_id = $2 AND status = 'PENDING_PAYMENT'`,
+        [now, actor.photographerId],
+      );
+      await tx.run(
+        `INSERT INTO payment_requests
+           (id, payment_ref, photographer_id, plan_id, request_type, base_amount_paise, discount_paise,
+            expected_amount_paise, currency, payee_upi_id, payee_name, upi_uri, status, payer_note, expires_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'upgrade', $5, 0, $5, 'INR', 'manual-whatsapp', 'FLUXGET Manual', 'manual://whatsapp', 'PENDING_PAYMENT', $6, $7, $8, $8)`,
+        [requestId, paymentRef, actor.photographerId, plan.id, plan.price_paise, parsed.data.note?.trim() || null, expiresAt, now],
+      );
+    });
+
+    await writeAuditLog(appCtx, {
+      actorProfileId: actor.profileId,
+      actorRole: 'photographer',
+      action: 'billing.plan_request.create',
+      resourceType: 'payment_request',
+      resourceId: requestId,
+      metadata: { plan_slug: plan.slug, amount_paise: plan.price_paise },
+      ip: getClientIp(c),
+    });
+
+    const entitlement = await plans.getEntitlement(actor.photographerId);
+    return c.json({ ok: true, data: { request_id: requestId, payment_ref: paymentRef, entitlement } }, 201);
   });
 
   app.post('/cancel', async (c) => {

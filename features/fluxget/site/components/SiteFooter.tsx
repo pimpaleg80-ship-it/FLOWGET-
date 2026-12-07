@@ -35,6 +35,16 @@ export function SiteFooter() {
           </span>
         ))}
       </div>
+      <div className="fg-wrap">
+        <p className="fg-footer-credit">
+          <span className="fg-footer-credit-muted">Engineered with</span>{' '}
+          <span className="fg-footer-heart" role="img" aria-label="love">
+            ❤️
+          </span>{' '}
+          <span className="fg-footer-credit-muted">by</span>{' '}
+          <strong className="fg-footer-credit-names">Harshad &amp; Gaurex</strong>
+        </p>
+      </div>
     </footer>
   );
 }

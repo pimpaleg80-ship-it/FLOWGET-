@@ -77,7 +77,7 @@ export const PRIVACY_BLOCKS: readonly LegalBlock[] = [
   { type: 'heading', text: '11. Changes and contact' },
   {
     type: 'paragraph',
-    text: 'We will post changes on this page and update the date above. For questions or complaints, contact [grievance officer name] at [email address], [postal address].',
+    text: 'We will post changes on this page and update the date above. For questions or complaints, contact us at hqfluxora@gmail.com.',
   },
 ];
 
@@ -147,6 +147,6 @@ export const TERMS_BLOCKS: readonly LegalBlock[] = [
   { type: 'heading', text: '11. Changes and contact' },
   {
     type: 'paragraph',
-    text: 'We may update these terms and will post the new date here. Contact us at [email address], [postal address].',
+    text: 'We may update these terms and will post the new date here. Contact us at hqfluxora@gmail.com.',
   },
 ];

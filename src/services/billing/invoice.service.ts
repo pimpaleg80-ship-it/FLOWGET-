@@ -402,7 +402,7 @@ export class InvoiceService {
       page.drawText(`Tax ID: ${biz.tax_label.slice(0, 32)}`, { x: 325, y: fromY, size: 9, font: fontRegular, color: muted });
       fromY -= 13;
     }
-    page.drawText('Email: hqfluxget@gmail.com', { x: 325, y: fromY, size: 9, font: fontRegular, color: muted });
+    page.drawText('Email: hqfluxora@gmail.com', { x: 325, y: fromY, size: 9, font: fontRegular, color: muted });
     page.drawText('Website: flowget.vercel.app', { x: 325, y: fromY - 13, size: 9, font: fontRegular, color: muted });
 
     // | INVOICE DETAILS Table
@@ -551,7 +551,7 @@ export class InvoiceService {
     // Bottom Branded Footer
     page.drawLine({ start: { x: 46, y: 66 }, end: { x: 549, y: 66 }, thickness: 1, color: ruleColor });
     page.drawText('Thank you for choosing FLUXGET.', { x: 46, y: 46, size: 9, font: fontBold, color: maroon });
-    page.drawText('Support: hqfluxget@gmail.com   |   flowget.vercel.app', {
+    page.drawText('Support: hqfluxora@gmail.com   |   flowget.vercel.app', {
       x: 274,
       y: 46,
       size: 9,

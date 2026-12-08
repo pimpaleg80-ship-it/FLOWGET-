@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Calendar,
+  Camera,
   Check,
   CheckSquare,
   Download,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
+import { FaceScanModal } from '../components/FaceScanModal.tsx';
 import { GuestExperienceView } from '../components/guest-experience/GuestExperienceView.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
 import { DEFAULT_GUEST_DESIGN, resolveGuestThemeVars } from '../data/guestDesign.ts';
@@ -59,6 +61,7 @@ export function PublicAlbumPage() {
   const [selfieFilterIds, setSelfieFilterIds] = useState<string[] | null>(null);
   const [selfieDisclaimer, setSelfieDisclaimer] = useState<string | null>(null);
   const [selfieBusy, setSelfieBusy] = useState(false);
+  const [selfieError, setSelfieError] = useState<string | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [viewStage, setViewStage] = useState<'cover' | 'gallery'>('cover');
@@ -163,6 +166,7 @@ export function PublicAlbumPage() {
   const handleSelfieUpload = async (file: File | undefined) => {
     if (!file) return;
     setNotice(null);
+    setSelfieError(null);
     setSelfieBusy(true);
     try {
       const res = await publicAlbumService.searchPublicSelfie(shareToken, file);
@@ -170,7 +174,7 @@ export function PublicAlbumPage() {
       setSelfieDisclaimer(res.disclaimer);
       setSelfieOpen(false);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Selfie search failed');
+      setSelfieError(err instanceof Error ? err.message : 'Face scan failed. Please try again.');
     } finally {
       setSelfieBusy(false);
     }
@@ -253,8 +257,9 @@ export function PublicAlbumPage() {
                 Enter album PIN
                 <input
                   type="password"
+                  inputMode="numeric"
                   required
-                  className="fg-studio-input"
+                  className="fg-studio-input !text-[16px] sm:!text-[14px]"
                   placeholder="4–12 digit PIN"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
@@ -300,8 +305,10 @@ export function PublicAlbumPage() {
                 Enter 6-digit code
                 <input
                   required
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
-                  className="fg-studio-input"
+                  className="fg-studio-input !text-[16px] sm:!text-[14px]"
                   placeholder="123456"
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value)}
@@ -382,32 +389,40 @@ export function PublicAlbumPage() {
 
   return (
     <div
-      className="fg-studio min-h-screen"
+      className={`fg-studio min-h-screen overflow-x-hidden ${album.downloads_enabled && activeSelected.length > 0 ? 'pb-24 sm:pb-8' : ''}`}
       style={{
         backgroundColor: themeVars.bg,
         color: themeVars.text,
         '--maroon': themeVars.accent,
       } as React.CSSProperties}
     >
-      <header className="fg-nav" style={{ backgroundColor: themeVars.surface }}>
-        <div className="fg-wrap flex min-h-[64px] flex-wrap items-center justify-between gap-3 py-2.5">
-          <div className="flex items-center gap-3">
+      <header
+        className="fg-nav sticky top-0 z-30 border-b backdrop-blur-md"
+        style={{ backgroundColor: themeVars.surface, borderColor: 'var(--line)' }}
+      >
+        <div className="fg-wrap flex min-h-[60px] items-center justify-between gap-2 py-2 sm:min-h-[64px] sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setViewStage('cover')}
-              className="fg-btn !px-3 !py-1.5 !text-[12px]"
+              className="fg-btn flex min-h-[40px] shrink-0 items-center !px-2.5 !py-1.5 !text-[12px] sm:!px-3"
             >
               &larr; Cover
             </button>
-            <Link to="/" className="fg-logo">
+            <Link to="/" className="fg-logo shrink-0">
               FLUX<b>GET</b>
             </Link>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {album.upload_enabled && (
-              <label className="fg-btn flex cursor-pointer items-center gap-1.5 !px-3.5 !py-2 !text-[13px]">
+              <label
+                aria-label="Upload photos"
+                className="fg-btn flex min-h-[40px] cursor-pointer items-center gap-1.5 !px-2.5 !py-1.5 !text-[12.5px] sm:!px-3.5 sm:!text-[13px]"
+              >
                 <Upload size={14} aria-hidden="true" />
-                {uploadBusy ? `Uploading ${uploadPct}%…` : 'Upload photos'}
+                <span className="hidden xs:inline sm:inline">
+                  {uploadBusy ? `${uploadPct}%` : 'Upload'}
+                </span>
                 <input
                   type="file"
                   multiple
@@ -450,41 +465,52 @@ export function PublicAlbumPage() {
             {album.face_search_enabled && (
               <button
                 type="button"
-                className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
-                onClick={() => setSelfieOpen((v) => !v)}
+                className="fg-btn flex min-h-[40px] items-center gap-1.5 !px-3 !py-1.5 !text-[12.5px] sm:!px-3.5 sm:!text-[13px]"
+                onClick={() => {
+                  setSelfieError(null);
+                  setSelfieOpen(true);
+                }}
               >
-                <ScanFace size={15} aria-hidden="true" />
-                Find my photos
+                <Camera size={15} aria-hidden="true" />
+                <span className="sm:hidden">Find me</span>
+                <span className="hidden sm:inline">Find my photos</span>
               </button>
             )}
             {album.downloads_enabled && items.length > 0 && (
               <button
                 type="button"
                 disabled={zipBusy}
-                className="fg-btn pri flex items-center gap-1.5 !px-4 !py-2 !text-[13px]"
+                className="fg-btn pri flex min-h-[40px] items-center gap-1.5 !px-3 !py-1.5 !text-[12.5px] sm:!px-4 sm:!text-[13px]"
                 onClick={() =>
                   void handleZipDownload(activeSelected.length > 0 ? activeSelected : undefined)
                 }
               >
                 <Download size={14} aria-hidden="true" />
-                {zipBusy
-                  ? 'Preparing ZIP…'
-                  : activeSelected.length > 0
-                    ? `Download (${activeSelected.length}) ZIP`
-                    : 'Download All ZIP'}
+                {zipBusy ? (
+                  <span>ZIP…</span>
+                ) : (
+                  <>
+                    <span className="sm:hidden">
+                      {activeSelected.length > 0 ? `ZIP (${activeSelected.length})` : 'All ZIP'}
+                    </span>
+                    <span className="hidden sm:inline">
+                      {activeSelected.length > 0 ? `Download (${activeSelected.length}) ZIP` : 'Download All ZIP'}
+                    </span>
+                  </>
+                )}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <main className="fg-wrap grid gap-6 py-6 sm:py-8">
+      <main className="fg-wrap grid gap-5 py-5 sm:gap-6 sm:py-8">
         <section className="grid gap-3 border-b pb-5" style={{ borderColor: '#EEE6E9' }}>
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1">
               <span className="fg-eyebrow !mb-1 capitalize">{album.event_type} album</span>
-              <h1 className="!m-0 !text-[24px] sm:!text-[28px]">{album.title}</h1>
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-[13px]" style={{ color: 'var(--muted)' }}>
+              <h1 className="!m-0 break-words !text-[22px] sm:!text-[28px]">{album.title}</h1>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" style={{ color: 'var(--muted)' }}>
                 <span className="inline-flex items-center gap-1">
                   <Calendar size={13} aria-hidden="true" />
                   {album.event_date}
@@ -507,49 +533,54 @@ export function PublicAlbumPage() {
               )}
             </div>
 
+            {album.face_search_enabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelfieError(null);
+                  setSelfieOpen(true);
+                }}
+                className="fg-btn flex min-h-[44px] w-full items-center justify-center gap-2 !rounded-2xl !text-[13.5px] sm:w-auto"
+                style={{ background: 'var(--blush)', borderColor: 'var(--line)', color: 'var(--maroon)' }}
+              >
+                <ScanFace size={16} aria-hidden="true" />
+                Scan face with camera to find your photos
+              </button>
+            )}
+
             {!album.downloads_enabled && (
               <span className="fg-studio-chip">View-only gallery (downloads disabled)</span>
             )}
           </div>
 
-          {selfieOpen && (
-            <div
-              className="grid gap-2.5 rounded-2xl border p-4"
-              style={{ borderColor: 'var(--line)', background: 'var(--blush)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[13.5px] font-bold" style={{ color: 'var(--maroon)' }}>
-                  Snap or choose a selfie to find matching photos
-                </span>
-                <button type="button" className="fg-btn !h-7 !w-7 !p-0" onClick={() => setSelfieOpen(false)}>
-                  <X size={13} aria-hidden="true" />
-                </button>
-              </div>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={selfieBusy}
-                onChange={(e) => void handleSelfieUpload(e.target.files?.[0])}
-              />
-            </div>
-          )}
-
           {selfieFilterIds !== null && (
             <div
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-[13px]"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-4 py-3 text-[13px]"
               style={{ background: '#F6F1F2', borderColor: '#EEE6E9', color: '#790D32' }}
             >
               <span>
-                Showing {displayedItems.length} candidate selfie match{displayedItems.length === 1 ? '' : 'es'}.{' '}
+                Found <b>{displayedItems.length}</b> photo{displayedItems.length === 1 ? '' : 's'} matching your scan.{' '}
                 {selfieDisclaimer}
               </span>
-              <button
-                type="button"
-                className="fg-btn !px-3 !py-1 !text-[12px]"
-                onClick={() => setSelfieFilterIds(null)}
-              >
-                Show all media
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="fg-btn !min-h-[36px] !px-3 !py-1 !text-[12px]"
+                  onClick={() => {
+                    setSelfieError(null);
+                    setSelfieOpen(true);
+                  }}
+                >
+                  Scan again
+                </button>
+                <button
+                  type="button"
+                  className="fg-btn pri !min-h-[36px] !px-3 !py-1 !text-[12px]"
+                  onClick={() => setSelfieFilterIds(null)}
+                >
+                  Show all media
+                </button>
+              </div>
             </div>
           )}
 
@@ -592,34 +623,36 @@ export function PublicAlbumPage() {
                 />
                 <input
                   aria-label="Search gallery"
-                  className="fg-studio-input !min-h-[40px] w-full !pl-8 !py-1 text-[13px]"
+                  className="fg-studio-input !min-h-[42px] w-full !pl-8 !py-1 text-[16px] sm:text-[13px]"
                   placeholder="Search filename…"
                   value={query.q ?? ''}
                   onChange={(e) => setQuery((prev) => ({ ...prev, q: e.target.value, page: 1 }))}
                 />
               </div>
 
-              <select
-                aria-label="Filter media"
-                className="fg-studio-input min-w-0 flex-1 !min-h-[40px] !py-1 text-[12.5px] sm:w-auto sm:flex-none"
-                value={query.type ?? 'all'}
-                onChange={(e) => setQuery((prev) => ({ ...prev, type: e.target.value as 'all' | 'image' | 'video', page: 1 }))}
-              >
-                <option value="all">All</option>
-                <option value="image">Photos</option>
-                <option value="video">Videos</option>
-              </select>
+              <div className="flex w-full gap-2 sm:w-auto">
+                <select
+                  aria-label="Filter media"
+                  className="fg-studio-input min-w-0 flex-1 !min-h-[42px] !py-1 text-[14px] sm:w-auto sm:flex-none sm:text-[12.5px]"
+                  value={query.type ?? 'all'}
+                  onChange={(e) => setQuery((prev) => ({ ...prev, type: e.target.value as 'all' | 'image' | 'video', page: 1 }))}
+                >
+                  <option value="all">All</option>
+                  <option value="image">Photos</option>
+                  <option value="video">Videos</option>
+                </select>
 
-              <select
-                aria-label="Sort gallery"
-                className="fg-studio-input min-w-0 flex-1 !min-h-[40px] !py-1 text-[12.5px] sm:w-auto sm:flex-none"
-                value={query.sort ?? 'newest'}
-                onChange={(e) => setQuery((prev) => ({ ...prev, sort: e.target.value as 'newest' | 'oldest' | 'filename', page: 1 }))}
-              >
-                <option value="newest">Newest</option>
-                <option value="oldest">Oldest</option>
-                <option value="filename">Name A–Z</option>
-              </select>
+                <select
+                  aria-label="Sort gallery"
+                  className="fg-studio-input min-w-0 flex-1 !min-h-[42px] !py-1 text-[14px] sm:w-auto sm:flex-none sm:text-[12.5px]"
+                  value={query.sort ?? 'newest'}
+                  onChange={(e) => setQuery((prev) => ({ ...prev, sort: e.target.value as 'newest' | 'oldest' | 'filename', page: 1 }))}
+                >
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                  <option value="filename">Name A–Z</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -747,6 +780,44 @@ export function PublicAlbumPage() {
                 </div>
               )}
             </>
+          ) : selfieFilterIds !== null ? (
+            <div
+              className="mx-auto grid max-w-md justify-items-center gap-3 rounded-2xl border p-8 text-center"
+              style={{ borderColor: 'var(--line)', background: '#fff' }}
+            >
+              <div
+                className="grid h-12 w-12 place-items-center rounded-full"
+                style={{ background: 'var(--blush)', color: 'var(--maroon)' }}
+              >
+                <ScanFace size={22} aria-hidden="true" />
+              </div>
+              <div className="text-[15px] font-bold" style={{ color: '#24131b' }}>
+                No matching photos found
+              </div>
+              <p className="m-0 text-[13px]" style={{ color: 'var(--muted)' }}>
+                Try scanning again in even front light without sunglasses, or view the full event gallery.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  className="fg-btn pri flex min-h-[42px] items-center gap-1.5 !px-4 !text-[13px]"
+                  onClick={() => {
+                    setSelfieError(null);
+                    setSelfieOpen(true);
+                  }}
+                >
+                  <Camera size={14} aria-hidden="true" />
+                  Try another scan
+                </button>
+                <button
+                  type="button"
+                  className="fg-btn min-h-[42px] !px-4 !text-[13px]"
+                  onClick={() => setSelfieFilterIds(null)}
+                >
+                  Show all photos
+                </button>
+              </div>
+            </div>
           ) : (
             <p className="py-12 text-center text-[14px]" style={{ color: 'var(--muted)' }}>
               No photos or videos match this filter yet.
@@ -754,6 +825,50 @@ export function PublicAlbumPage() {
           )}
         </section>
       </main>
+
+      {album.downloads_enabled && activeSelected.length > 0 && (
+        <div
+          className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2 rounded-2xl border bg-white/95 px-4 py-2.5 shadow-xl backdrop-blur-md sm:hidden"
+          style={{
+            borderColor: 'var(--line)',
+            marginBottom: 'env(safe-area-inset-bottom, 0px)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-[13.5px] font-bold" style={{ color: 'var(--maroon)' }}>
+              {activeSelected.length} selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="grid h-8 w-8 place-items-center rounded-full bg-[var(--blush)] text-[var(--maroon)]"
+              aria-label="Clear selection"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={zipBusy}
+            onClick={() => void handleZipDownload(activeSelected)}
+            className="fg-btn pri flex min-h-[42px] items-center gap-1.5 !px-4 !text-[13px]"
+          >
+            <Download size={14} aria-hidden="true" />
+            {zipBusy ? 'Preparing…' : `Download (${activeSelected.length})`}
+          </button>
+        </div>
+      )}
+
+      <FaceScanModal
+        open={selfieOpen}
+        busy={selfieBusy}
+        accentColor={themeVars.accent}
+        error={selfieError}
+        onClose={() => {
+          if (!selfieBusy) setSelfieOpen(false);
+        }}
+        onSubmitSelfie={handleSelfieUpload}
+      />
 
       <MediaLightboxModal
         items={displayedItems}

@@ -216,13 +216,18 @@ export function useStudioAuth() {
     }
   }, []);
 
-  const signOut = useCallback(() => {
-    void fetch('/api/v1/auth/logout', {
-      method: 'POST',
-      credentials: 'include',
-    }).catch(() => null);
-    saveSessionMeta(null);
-    setSession(null);
+  const signOut = useCallback(async () => {
+    try {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Ignore network errors while clearing local session state
+    } finally {
+      saveSessionMeta(null);
+      setSession(null);
+    }
   }, []);
 
   return {

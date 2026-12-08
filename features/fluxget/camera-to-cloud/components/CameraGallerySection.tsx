@@ -54,7 +54,7 @@ export function CameraGallerySection() {
   }, [activeBrand, searchMatches]);
 
   return (
-    <section className="grid gap-6">
+    <section className="grid min-w-0 grid-cols-1 gap-6 [&>*]:min-w-0">
       <div className="grid gap-2">
         <h2 className="!m-0 text-2xl font-extrabold tracking-tight sm:text-3xl" style={{ color: 'var(--maroon)' }}>
           {C2C_COPY.gallery.heading}
@@ -65,8 +65,8 @@ export function CameraGallerySection() {
       </div>
 
       {/* Filter Bar + Search */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filter cameras by brand">
+      <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2 pb-1 sm:flex-nowrap sm:overflow-x-auto" role="tablist" aria-label="Filter cameras by brand">
           {BRAND_TABS.map((b) => {
             const active = activeBrand === b;
             const label = b === 'All' ? `All Cameras (${counts.All})` : `${b} (${counts[b]})`;

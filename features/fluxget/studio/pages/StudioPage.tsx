@@ -687,12 +687,11 @@ export function StudioPage() {
         session={activeSession}
         drive={drive}
         onSignOut={() => {
-          auth.signOut();
-          navigate('/login');
+          void auth.signOut().then(() => navigate('/login'));
         }}
       />
 
-      <main className="fg-wrap grid gap-6 py-7">
+      <main className="fg-wrap grid w-full max-w-full grid-cols-1 gap-6 py-7 [&>*]:min-w-0">
         {notice && (
           <div
             role="status"
@@ -889,7 +888,7 @@ export function StudioPage() {
           })()}
         </section>
 
-        <div className="grid items-start gap-7 lg:grid-cols-[290px_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-7 lg:grid-cols-[290px_minmax(0,1fr)] [&>*]:min-w-0">
           <EventSidebar
             events={events}
             selectedId={selectedId}
@@ -907,7 +906,7 @@ export function StudioPage() {
           />
 
           {activeEvent ? (
-            <div className="grid gap-6">
+            <div className="grid min-w-0 grid-cols-1 gap-6 [&>*]:min-w-0">
               <section className="grid gap-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -1144,7 +1143,7 @@ export function StudioPage() {
                 </div>
               </section>
 
-              <div className="grid gap-5 xl:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-2 [&>*]:min-w-0">
                 <EventUploadDropzone
                   eventId={activeEvent.id}
                   queue={queue}
@@ -1232,7 +1231,7 @@ export function StudioPage() {
                 }}
               />
 
-                <section className="fg-studio-card grid gap-3 p-5 text-[13px]">
+                <section className="fg-studio-card grid min-w-0 grid-cols-1 gap-3 p-5 text-[13px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>Co-Photographers (Event Access)</strong>
                     <button
@@ -1253,7 +1252,7 @@ export function StudioPage() {
                       value={memberEmail}
                       onChange={(e) => setMemberEmail(e.target.value)}
                       placeholder="Add co-photographer email"
-                      className="flex-1 rounded-xl border px-3 py-1.5 text-[13px]"
+                      className="min-w-0 flex-1 rounded-xl border px-3 py-1.5 text-[13px]"
                       style={{ borderColor: 'var(--line)' }}
                     />
                     <button

@@ -119,11 +119,11 @@ export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
 
   return (
     <section
-      className="grid items-center gap-8 py-2 lg:grid-cols-[0.92fr_1.18fr] lg:gap-12"
+      className="grid min-w-0 grid-cols-1 items-center gap-8 py-2 lg:grid-cols-[0.92fr_1.18fr] lg:gap-12 [&>*]:min-w-0"
       aria-label="Camera-to-Cloud product overview"
     >
       {/* Left Column — Editorial Product Messaging */}
-      <div className="grid justify-items-start gap-6">
+      <div className="grid min-w-0 justify-items-start gap-6">
         <span
           className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-semibold"
           style={{ borderColor: 'var(--line)', background: 'var(--blush)', color: 'var(--maroon)' }}
@@ -202,7 +202,7 @@ export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
       <div
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setParallax({ x: 0, y: 0 })}
-        className="relative grid gap-5 overflow-hidden rounded-[28px] border p-5 sm:p-7"
+        className="relative grid min-w-0 grid-cols-1 gap-5 overflow-hidden rounded-[28px] border p-4 sm:p-7 [&>*]:min-w-0"
         style={{
           borderColor: 'var(--line)',
           background: 'radial-gradient(circle at 24% 38%, #ffffff 0%, var(--blush) 72%)',
@@ -228,7 +228,7 @@ export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
         </div>
 
         {/* Camera + Transfer Rail + Event Gallery */}
-        <div className="grid items-center gap-5 md:grid-cols-[1.05fr_1fr]">
+        <div className="grid min-w-0 grid-cols-1 items-center gap-5 md:grid-cols-[1.05fr_1fr] [&>*]:min-w-0">
           {/* Camera Focus Stage */}
           <div className="relative grid min-h-[220px] place-items-center py-2 sm:min-h-[260px]">
             <motion.div

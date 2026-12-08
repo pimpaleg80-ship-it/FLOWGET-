@@ -53,10 +53,16 @@ export class AlbumAccessService {
     );
 
     if (!row || row.deleted_at) {
-      return new Response(JSON.stringify({ ok: false, error: { code: 'INVALID_QR', message: 'Invalid share token' } }), {
-        status: 404,
-        headers: { 'content-type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: { code: 'INVALID_QR', message: 'This gallery link is invalid or no longer available.' },
+        }),
+        {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
     }
     if (row.revoked_at) {
       return new Response(

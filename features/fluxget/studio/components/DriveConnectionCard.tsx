@@ -40,7 +40,7 @@ export function DriveConnectionCard({
   const isNotConfigured = drive?.status === 'not_configured';
 
   return (
-    <section className="grid gap-3 rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-2)' }}>
+    <section className="grid min-w-0 grid-cols-1 gap-3 rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-2)' }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span

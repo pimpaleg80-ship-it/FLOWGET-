@@ -79,7 +79,7 @@ export function EventPhotoGrid({
   };
 
   return (
-    <section className="fg-studio-card grid gap-4 p-5">
+    <section className="fg-studio-card grid min-w-0 grid-cols-1 gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h3 className="!m-0 text-[17px] font-bold">

@@ -82,7 +82,7 @@ export function EventUploadDropzone({
   };
 
   return (
-    <section className="grid gap-3.5 border-t pt-6" style={{ borderColor: 'var(--line)' }}>
+    <section className="grid min-w-0 grid-cols-1 gap-3.5 border-t pt-6" style={{ borderColor: 'var(--line)' }}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h3 className="!m-0 text-[20px] font-semibold" style={{ color: 'var(--text)' }}>

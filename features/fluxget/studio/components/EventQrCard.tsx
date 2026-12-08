@@ -371,7 +371,7 @@ export function EventQrCard({
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
-    <section className="grid gap-5 border-t pt-6" style={{ borderColor: 'var(--line)' }}>
+    <section className="grid min-w-0 grid-cols-1 gap-5 border-t pt-6 [&>*]:min-w-0" style={{ borderColor: 'var(--line)' }}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="!m-0 text-[20px] font-semibold" style={{ color: 'var(--text)' }}>
@@ -397,7 +397,7 @@ export function EventQrCard({
         </span>
       </div>
 
-      <div className="grid items-start gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[210px_minmax(0,1fr)] [&>*]:min-w-0">
         {/* Left: Invitation-grade QR Pass Preview Stage */}
         <div
           className="grid place-items-center rounded-2xl p-4"
@@ -453,7 +453,7 @@ export function EventQrCard({
               <input
                 readOnly
                 aria-label="Public album share URL"
-                className="fg-studio-input !min-h-[38px] min-w-[200px] flex-1 !py-1.5 text-[12.5px]"
+                className="fg-studio-input !min-h-[38px] w-full min-w-0 sm:min-w-[200px] sm:flex-1 !py-1.5 text-[12.5px]"
                 value={event.qr_url}
               />
               <button
@@ -477,7 +477,7 @@ export function EventQrCard({
             </div>
           ) : (
             <p className="m-0 text-[13px]" style={{ color: 'var(--muted)' }}>
-              Generate a unique FLUXGET public share link &amp; QR code (never exposes your Drive folder IDs or tokens).
+              Generate a unique FLUXGET public share link &amp; QR code (only your public gallery link is shared).
             </p>
           )}
 

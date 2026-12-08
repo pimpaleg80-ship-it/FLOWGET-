@@ -106,14 +106,19 @@ export function useAdminAuth(): AdminAuthState {
     }
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
     purgeLegacyAdminTokens();
-    void fetch('/api/v1/auth/logout', {
-      method: 'POST',
-      credentials: 'include',
-    }).catch(() => null);
-    setEmail(null);
-    setStatus('unauthenticated');
+    try {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Ignore network errors while clearing session
+    } finally {
+      setEmail(null);
+      setStatus('unauthenticated');
+    }
   }, []);
 
   return { status, email, error, submitting, login, logout };

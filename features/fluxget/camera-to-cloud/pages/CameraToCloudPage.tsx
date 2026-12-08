@@ -30,7 +30,7 @@ export function CameraToCloudPage() {
       <div className="fg-site min-h-screen">
         <SiteNav />
 
-        <main className="fg-wrap grid gap-14 py-10 sm:py-14">
+        <main className="fg-wrap grid w-full max-w-full grid-cols-1 gap-14 py-10 sm:py-14 [&>*]:min-w-0">
           {/* 1. Animated Camera-to-Cloud Hero (Interactive Showcase Demo) */}
           <CameraHeroDemo onSeeHowItWorks={scrollToWorkflow} />
 

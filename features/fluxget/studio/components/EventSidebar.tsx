@@ -84,7 +84,7 @@ export function EventSidebar({ events, selectedId, onSelect, onCreate }: EventSi
   };
 
   return (
-    <aside className="flex flex-col gap-3.5 lg:border-r lg:pr-5" style={{ borderColor: 'var(--line)' }}>
+    <aside className="flex min-w-0 flex-col gap-3.5 lg:border-r lg:pr-5" style={{ borderColor: 'var(--line)' }}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <h2 className="!m-0 text-[16px] font-bold" style={{ color: 'var(--text)' }}>

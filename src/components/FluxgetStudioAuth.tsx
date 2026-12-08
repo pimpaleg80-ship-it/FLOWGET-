@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { toFriendlyErrorMessage } from "../../features/fluxget/shared/utils/errorMessage.ts";
 import "../styles/fluxget-studio-auth.css";
 
 export type AuthView = "signin" | "create" | "forgot" | "ready";
@@ -104,13 +105,10 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
       if (onSignIn) {
         await onSignIn({ email, password: signInPassword });
       } else {
-        const rawName = email.split("@")[0].replace(/[._-]/g, " ");
-        const formatted = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-        setSessionUser({ name: formatted, email });
-        setView("ready");
+        throw new Error("Sign-in is currently unavailable.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to sign in.");
+      setError(toFriendlyErrorMessage(err, "Unable to sign in. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -139,11 +137,10 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
       if (onCreateAccount) {
         await onCreateAccount({ studioName: name, email, password: createPassword });
       } else {
-        setSessionUser({ name, email });
-        setView("ready");
+        throw new Error("Account creation is currently unavailable.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create account.");
+      setError(toFriendlyErrorMessage(err, "Unable to create account. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -165,7 +162,7 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
       }
       setForgotMessage(`Reset link sent to ${email}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to send reset link.");
+      setError(toFriendlyErrorMessage(err, "Unable to send reset link. Please try again."));
     } finally {
       setSubmitting(false);
     }

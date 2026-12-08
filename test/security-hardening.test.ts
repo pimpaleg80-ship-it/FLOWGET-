@@ -8,6 +8,7 @@ import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import type { AppContext } from '../src/context.ts';
 import type { ExtractedFace, FaceCandidateInput, FaceMatchResult, FaceSearchProvider } from '../src/ports/face-search.ts';
+import { getUploadBatchLimitError, MAX_UPLOAD_FILES_PER_BATCH } from '../features/fluxget/shared/types/studio.ts';
 import { timingSafeEqualString } from '../src/security/crypto.ts';
 
 describe('FLUXGET Production Security Hardening', () => {
@@ -429,5 +430,13 @@ describe('FLUXGET Production Security Hardening', () => {
     } finally {
       ctx.face = prevFace;
     }
+  });
+
+  it('caps single upload batches at 200 files per selection', () => {
+    assert.equal(MAX_UPLOAD_FILES_PER_BATCH, 200);
+    assert.equal(getUploadBatchLimitError(0), null);
+    assert.equal(getUploadBatchLimitError(200), null);
+    const err = getUploadBatchLimitError(201);
+    assert.ok(err && err.includes('200') && err.includes('201'));
   });
 });

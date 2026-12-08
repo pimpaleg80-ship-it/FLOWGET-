@@ -216,7 +216,7 @@ export function AlbumSettingsPanel({ album, onSave }: AlbumSettingsPanelProps) {
             }}
           />
           <span>
-            <strong>Keep photos in Google Drive</strong> (Default) — Your FLUXGET event and database records are removed after 5 days; originals and processed versions stay safely in Drive.
+            <strong>Keep photos in Google Drive</strong> (Default) — Your FLUXGET album is removed after retention expires; originals and processed versions stay safely in Google Drive.
           </span>
         </label>
         <label className="flex items-start gap-2">

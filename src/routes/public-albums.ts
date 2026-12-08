@@ -14,6 +14,7 @@ import { UploadService } from '../services/google/upload.service.ts';
 import { EntitlementError } from '../services/billing/plans.service.ts';
 import { GUEST_COOKIE_NAME, isHttpsRequest } from '../services/security/encryption.service.ts';
 import { hashSecret, sha256Hex, verifySecret } from '../services/security/token-hash.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const validateShareSchema = z.object({
   token: z.string().min(10),
@@ -86,7 +87,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = validateShareSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const row = await access.lookupShareToken(parsed.data.token);
@@ -213,7 +214,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = otpRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const row = await access.lookupShareToken(c.req.param('shareToken'));
@@ -247,7 +248,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
   app.post('/albums/:shareToken/otp/verify', async (c) => {
     const parsed = otpVerifySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const row = await access.lookupShareToken(c.req.param('shareToken'));
@@ -361,7 +362,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = zipSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const ids = parsed.data.file_ids ?? parsed.data.photo_ids;
@@ -451,7 +452,8 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
     }
 
     const ip = getClientIp(c);
-    const rl = appCtx.rateLimiter.check(`pub_up:${ip}:${row.event_id}`, 30, 60_000);
+    // Match 200-file max upload batch per minute so full guest batches aren't throttled at 30.
+    const rl = appCtx.rateLimiter.check(`pub_up:${ip}:${row.event_id}`, 200, 60_000);
     if (!rl.allowed) return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
 
     const contentType = c.req.header('content-type') ?? '';
@@ -493,7 +495,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = publicUploadInitSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const init = await uploads.initSession({
@@ -504,6 +506,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
         mimeType: parsed.data.mime_type,
         byteSize: parsed.data.byte_size,
         sha256Hash: parsed.data.sha256_hash,
+        origin: c.req.header('origin'),
       });
       if (!init.ok) {
         return c.json(
@@ -564,8 +567,11 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
     if (!Boolean(row.upload_enabled)) {
       return c.json({ ok: false, error: { code: 'UPLOADS_DISABLED', message: 'Uploads are disabled for this album' } }, 403);
     }
+    const body = (await c.req.json().catch(() => null)) as { storage_object_id?: string } | null;
     try {
-      const res = await uploads.completeSession(row.photographer_id, c.req.param('sessionId'), row.event_id);
+      const res = await uploads.completeSession(row.photographer_id, c.req.param('sessionId'), row.event_id, {
+        storageObjectId: typeof body?.storage_object_id === 'string' ? body.storage_object_id : undefined,
+      });
       if (!res.ok) return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
       return c.json({ ok: true, data: res.data }, 200);
     } catch (err) {

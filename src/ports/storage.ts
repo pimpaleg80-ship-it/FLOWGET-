@@ -8,6 +8,7 @@ export interface ResumableUploadInit {
   filename: string;
   mimeType: string;
   totalBytes: number;
+  origin?: string;
 }
 
 export interface ChunkUploadResult {

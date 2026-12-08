@@ -66,7 +66,16 @@ export function classifyDriveHttpError(status: number, bodyText: string, action:
     return new GoogleDriveApiError('DRIVE_QUOTA_EXCEEDED', 'Google Drive storage quota exceeded.', 507);
   }
   if (status === 403) {
-    return new GoogleDriveApiError('DRIVE_PERMISSION_DENIED', `Google Drive denied access (${action}).`, 403);
+    return new GoogleDriveApiError(
+      'DRIVE_PERMISSION_DENIED',
+      'Your Google Drive account does not have permission for this action. Please reconnect and try again.',
+      403,
+    );
   }
-  return new GoogleDriveApiError('DRIVE_API_ERROR', `Google Drive ${action} failed (HTTP ${status}).`, 502);
+  console.error(`[google/drive] ${action} failed with HTTP ${status}`);
+  return new GoogleDriveApiError(
+    'DRIVE_API_ERROR',
+    'Unable to reach Google Drive right now. Please try again in a moment.',
+    502,
+  );
 }

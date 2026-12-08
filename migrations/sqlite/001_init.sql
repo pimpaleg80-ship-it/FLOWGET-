@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS events (
   access_mode TEXT NOT NULL DEFAULT 'public' CHECK (access_mode IN ('public', 'pin', 'otp', 'private')),
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'published', 'archived', 'expired', 'deleting')),
   storage_folder_id TEXT,
+  drive_folder_id TEXT,
   photos_folder_id TEXT,
   videos_folder_id TEXT,
   other_media_folder_id TEXT,

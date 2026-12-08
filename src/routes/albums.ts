@@ -15,6 +15,7 @@ import { UploadService } from '../services/google/upload.service.ts';
 import { QrService } from '../services/qr/qr.service.ts';
 import { sha256Hex } from '../services/security/token-hash.service.ts';
 import { resolveGalleryBaseUrl } from './qr.ts';
+import { sanitizeUserErrorMessage, validationErrorResponse } from './http-errors.ts';
 
 const createAlbumSchema = z.object({
   name: z.string().min(1).max(160).optional(),
@@ -29,7 +30,7 @@ const createAlbumSchema = z.object({
   expires_at: z.string().datetime().optional(),
   event_ends_at: z.string().datetime().nullable().optional(),
   drive_retention_action: z.enum(['keep', 'trash']).default('keep'),
-  retention_days: z.number().int().min(1).max(3650).default(365),
+  retention_days: z.number().int().min(1).max(3650).optional(),
   existing_drive_folder_id: z.string().min(4).max(200).optional(),
   guest_design: guestDesignSchema.optional(),
 });
@@ -58,6 +59,20 @@ const uploadInitSchema = z.object({
   mime_type: z.string().min(1).max(120),
   byte_size: z.number().int().positive(),
   sha256_hash: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+});
+
+const batchUploadInitSchema = z.object({
+  files: z.array(uploadInitSchema).min(1).max(200),
+});
+
+const completeUploadSchema = z.object({
+  storage_object_id: z.string().min(4).max(160).optional(),
+  defer_processing: z.boolean().optional(),
+});
+
+const processBatchSchema = z.object({
+  limit: z.number().int().min(1).max(12).default(6),
+  concurrency: z.number().int().min(1).max(3).default(2),
 });
 
 const batchIdsSchema = z.object({
@@ -117,7 +132,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     const raw = await c.req.json().catch(() => null);
     const parsed = createAlbumSchema.safeParse(raw);
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const resolvedName = (parsed.data.name ?? parsed.data.title ?? '').trim();
     if (!resolvedName) {
@@ -188,7 +203,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = updateAlbumSchema.safeParse(raw);
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     try {
@@ -461,7 +476,8 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       }
       return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      console.error('[albums] photo deletion failed:', err);
+      const msg = sanitizeUserErrorMessage(err, 'Unable to delete photo. Please try again.');
       return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }
   });
@@ -471,7 +487,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = batchIdsSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const mode = parsed.data.mode ?? 'remove_from_album';
     try {
@@ -483,7 +499,8 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       );
       return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      console.error('[albums] photo deletion failed:', err);
+      const msg = sanitizeUserErrorMessage(err, 'Unable to delete photo. Please try again.');
       return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }
   });
@@ -500,7 +517,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = batchIdsSchema.partial().safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await media.streamZipDownload(albumId, parsed.data.file_ids, undefined, false);
     if (res instanceof Response) return res;
@@ -560,7 +577,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
     const parsed = uploadInitSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const init = await uploads.initSession({
@@ -571,6 +588,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
         mimeType: parsed.data.mime_type,
         byteSize: parsed.data.byte_size,
         sha256Hash: parsed.data.sha256_hash,
+        origin: c.req.header('origin'),
       });
       if (!init.ok) {
         return c.json(
@@ -583,6 +601,53 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
         );
       }
       return c.json({ ok: true, data: init.data }, init.status);
+    } catch (err) {
+      return handleDriveError(c, err);
+    }
+  });
+
+  app.post('/:albumId/uploads/batch-init', async (c) => {
+    const albumId = c.req.param('albumId') ?? '';
+    const actor = await authenticateAlbumUploader(c, appCtx, albumId);
+    if (actor instanceof Response) return actor;
+    const parsed = batchUploadInitSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return validationErrorResponse(c, parsed.error);
+    }
+    try {
+      const batch = await uploads.initSessionBatch({
+        albumId,
+        photographerId: actor.photographerId,
+        origin: c.req.header('origin'),
+        files: parsed.data.files.map((f) => ({
+          clientUploadId: f.client_upload_id,
+          filename: f.filename,
+          mimeType: f.mime_type,
+          byteSize: f.byte_size,
+          sha256Hash: f.sha256_hash,
+        })),
+      });
+      if (!batch.ok) {
+        return c.json({ ok: false, error: { code: batch.code, message: batch.message } }, batch.status);
+      }
+      return c.json({ ok: true, data: batch.data }, batch.status);
+    } catch (err) {
+      return handleDriveError(c, err);
+    }
+  });
+
+  app.post('/:albumId/uploads/process-batch', async (c) => {
+    const albumId = c.req.param('albumId') ?? '';
+    const actor = await authenticateActivePhotographer(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = processBatchSchema.safeParse(await c.req.json().catch(() => ({})));
+    const { limit, concurrency } = parsed.success ? parsed.data : { limit: 6, concurrency: 2 };
+    try {
+      const res = await uploads.processAlbumPendingJobs(actor.photographerId, albumId, limit, concurrency);
+      if (!res.ok) {
+        return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
+      }
+      return c.json({ ok: true, data: res.data }, res.status);
     } catch (err) {
       return handleDriveError(c, err);
     }
@@ -646,8 +711,12 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
   app.post('/:albumId/uploads/:sessionId/complete', async (c) => {
     const actor = await authenticateAlbumUploader(c, appCtx, c.req.param('albumId') ?? '');
     if (actor instanceof Response) return actor;
+    const parsed = completeUploadSchema.safeParse(await c.req.json().catch(() => ({})));
+    const opts = parsed.success
+      ? { storageObjectId: parsed.data.storage_object_id, deferProcessing: parsed.data.defer_processing }
+      : {};
     try {
-      const res = await uploads.completeSession(actor.photographerId, c.req.param('sessionId'));
+      const res = await uploads.completeSession(actor.photographerId, c.req.param('sessionId'), undefined, opts);
       if (!res.ok) return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
       return c.json({ ok: true, data: res.data }, res.status);
     } catch (err) {
@@ -703,7 +772,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     const albumId = c.req.param('albumId') ?? '';
     const parsed = qrSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const album = await appCtx.db.get<{ id: string; access_mode: string; status: string }>(
       `SELECT id, access_mode, status FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,

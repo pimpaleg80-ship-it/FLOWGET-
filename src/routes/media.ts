@@ -45,6 +45,7 @@ async function resolveAccessibleAsset(
   }
 
   const notExpired =
+    row.event_status !== 'expired' &&
     (!row.event_expires_at || Date.parse(row.event_expires_at) > Date.now()) &&
     (!row.event_expiry_at || Date.parse(row.event_expiry_at) > Date.now()) &&
     (!row.event_cleanup_status || row.event_cleanup_status === 'none');

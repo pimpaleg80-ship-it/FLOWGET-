@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
+import { AlbumService } from '../services/albums/album.service.ts';
 import { GoogleAccountService } from '../services/google/account.service.ts';
 import { GoogleDriveService } from '../services/google/drive.service.ts';
 import { GoogleOAuthService } from '../services/google/oauth.service.ts';
@@ -14,6 +15,7 @@ import {
   OAUTH_STATE_COOKIE_NAME,
   readAuthCookie,
 } from '../services/security/encryption.service.ts';
+import { sanitizeUserErrorMessage, validationErrorResponse } from './http-errors.ts';
 
 const verifyFolderSchema = z.object({
   folder_id: z.string().min(4).max(256),
@@ -64,7 +66,7 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
           ok: false,
           error: {
             code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
-            message: 'Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI to connect Google Drive.',
+            message: 'Google Drive connection is currently unavailable. Please contact support.',
           },
         },
         503,
@@ -112,19 +114,22 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
       if (wantsHtmlRedirect(c)) {
         return c.redirect(`/studio?drive_error=${encodeURIComponent(oauthErr)}`, 302);
       }
-      return c.json({ ok: false, error: { code: 'OAUTH_DENIED', message: `Google sign-in denied: ${oauthErr}` } }, 400);
+      return c.json({ ok: false, error: { code: 'OAUTH_DENIED', message: 'Google Drive connection was cancelled.' } }, 400);
     }
 
     if (!code || !state) {
       if (wantsHtmlRedirect(c)) {
         return c.redirect('/studio?drive_error=missing_code_or_state', 302);
       }
-      return c.json({ ok: false, error: { code: 'INVALID_CALLBACK', message: 'Missing code or state' } }, 400);
+      return c.json({ ok: false, error: { code: 'INVALID_CALLBACK', message: 'Could not complete Google Drive connection. Please try again.' } }, 400);
     }
 
     try {
       const { photographerId, returnTo } = await oauth.verifyAndConsumeState(state, cookieNonce);
       const res = await account.completeConnection(photographerId, code);
+
+      // Initialize Drive folders & safely relocate unambiguous root files for albums created prior to OAuth.
+      await new AlbumService(appCtx).reconcilePhotographerFolderlessAlbums(photographerId).catch(() => null);
 
       await appCtx.db.run(
         `UPDATE event_cleanup_jobs
@@ -148,8 +153,12 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
       }
       return c.json({ ok: true, data: { status: 'connected', ...res } });
     } catch (err) {
+      if (!(err instanceof GoogleDriveApiError)) console.error('[google/callback] error:', err);
       const codeStr = err instanceof GoogleDriveApiError ? err.code : 'OAUTH_FAILED';
-      const msg = err instanceof Error ? err.message : 'Google OAuth connection failed';
+      const msg =
+        err instanceof GoogleDriveApiError
+          ? err.message
+          : sanitizeUserErrorMessage(err, 'Could not connect Google Drive. Please try again.');
       const status = err instanceof GoogleDriveApiError ? (err.httpStatus as 400 | 401 | 502) : 400;
       if (wantsHtmlRedirect(c)) {
         return c.redirect(`/studio?drive_error=${encodeURIComponent(codeStr)}`, 302);
@@ -198,8 +207,12 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
       const items = await drive.listAuthorizedFolders(actor.photographerId, parentId);
       return c.json({ ok: true, data: { items } });
     } catch (err) {
+      if (!(err instanceof GoogleDriveApiError)) console.error('[google/folders] error:', err);
       const codeStr = err instanceof GoogleDriveApiError ? err.code : 'DRIVE_ERROR';
-      const msg = err instanceof Error ? err.message : 'Failed to list Drive folders';
+      const msg =
+        err instanceof GoogleDriveApiError
+          ? err.message
+          : sanitizeUserErrorMessage(err, 'Could not load your Google Drive folders. Please try again.');
       const status = err instanceof GoogleDriveApiError ? (err.httpStatus as 401 | 403 | 409 | 502) : 502;
       return c.json({ ok: false, error: { code: codeStr, message: msg } }, status);
     }
@@ -211,7 +224,7 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
 
     const parsed = verifyFolderSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const { drive } = getGoogleServices(appCtx);
@@ -219,8 +232,12 @@ export function createGoogleRoutes(appCtx: AppContext): Hono {
       const folder = await drive.verifyExistingFolder(actor.photographerId, extractDriveFolderId(parsed.data.folder_id));
       return c.json({ ok: true, data: { folder } });
     } catch (err) {
+      if (!(err instanceof GoogleDriveApiError)) console.error('[google/folders/verify] error:', err);
       const codeStr = err instanceof GoogleDriveApiError ? err.code : 'DRIVE_ERROR';
-      const msg = err instanceof Error ? err.message : 'Folder verification failed';
+      const msg =
+        err instanceof GoogleDriveApiError
+          ? err.message
+          : sanitizeUserErrorMessage(err, 'Could not verify the selected Google Drive folder.');
       const status = err instanceof GoogleDriveApiError ? (err.httpStatus as 400 | 401 | 403 | 404 | 409 | 502) : 400;
       return c.json({ ok: false, error: { code: codeStr, message: msg } }, status);
     }

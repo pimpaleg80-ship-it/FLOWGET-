@@ -3,6 +3,8 @@ import type {
   MediaQueryOptions,
   PaginatedMediaResponse,
 } from '../../shared/types/studio.ts';
+import { uploadResumableFile, type PreparedUploadSession } from './studioService.ts';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 
 export interface PublicAlbumInfo {
   id: string;
@@ -53,7 +55,7 @@ export async function fetchPublicAlbum(shareToken: string): Promise<PublicAlbumL
       ok: false,
       status: res.status,
       errorCode: json?.error?.code,
-      errorMessage: json?.error?.message ?? 'This gallery link is unavailable.',
+      errorMessage: toFriendlyErrorMessage(json?.error?.message, 'This gallery link is unavailable.'),
     };
   }
   return {
@@ -81,7 +83,7 @@ export async function unlockPublicAlbumWithPin(
     error?: { message?: string };
   } | null;
   if (!res.ok || !json?.ok || json.data?.status !== 'authorized') {
-    return { ok: false, error: json?.error?.message ?? 'Incorrect gallery PIN' };
+    return { ok: false, error: toFriendlyErrorMessage(json?.error?.message, 'Incorrect gallery PIN') };
   }
   return { ok: true };
 }
@@ -102,7 +104,7 @@ export async function requestPublicAlbumOtp(
     error?: { message?: string };
   } | null;
   if (!res.ok || !json?.ok || !json.data?.challenge_id) {
-    return { ok: false, error: json?.error?.message ?? 'Could not request code' };
+    return { ok: false, error: toFriendlyErrorMessage(json?.error?.message, 'Could not send verification code') };
   }
   return { ok: true, challengeId: json.data.challenge_id };
 }
@@ -124,7 +126,7 @@ export async function verifyPublicAlbumOtp(
     error?: { message?: string };
   } | null;
   if (!res.ok || !json?.ok || json.data?.status !== 'authorized') {
-    return { ok: false, error: json?.error?.message ?? 'Invalid verification code' };
+    return { ok: false, error: toFriendlyErrorMessage(json?.error?.message, 'Invalid verification code') };
   }
   return { ok: true };
 }
@@ -169,7 +171,7 @@ export async function downloadPublicZip(
   });
   if (!res.ok) {
     const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new Error(json?.error?.message ?? 'ZIP download unavailable');
+    throw new Error(toFriendlyErrorMessage(json?.error?.message, 'Download is unavailable right now. Please try again.'));
   }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -202,7 +204,7 @@ export async function searchPublicSelfie(
     };
   } | null;
   if (!res.ok || !json?.ok || !json.data) {
-    throw new Error(json?.error?.message ?? 'Selfie search failed');
+    throw new Error(toFriendlyErrorMessage(json?.error?.message, 'Could not complete selfie search. Please try again.'));
   }
   return {
     disclaimer: json.data.disclaimer,
@@ -232,40 +234,18 @@ export async function uploadPublicMedia(
   if (initRes.status === 409) return 'duplicate';
   if (!initRes.ok) {
     const errJson = (await initRes.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new Error(errJson?.error?.message ?? 'Upload initialization failed');
+    throw new Error(toFriendlyErrorMessage(errJson?.error?.message, 'We could not start uploading this photo. Please try again.'));
   }
-  const initJson = (await initRes.json()) as { data?: { id: string; uploaded_bytes: number } };
-  if (!initJson.data?.id) throw new Error('Missing upload session ID');
+  const initJson = (await initRes.json()) as { data?: PreparedUploadSession };
+  if (!initJson.data?.id) throw new Error('We could not start uploading this photo. Please try again.');
 
   const sessionId = initJson.data.id;
-  let offset = Number(initJson.data.uploaded_bytes || 0);
-  const chunkSize = 3 * 1024 * 1024; // 3 MiB (12 * 256 KiB Drive multiple & under 4.5 MB Vercel limit)
-  while (offset < file.size) {
-    const end = Math.min(file.size, offset + chunkSize);
-    const buf = await file.slice(offset, end).arrayBuffer();
-    const chunkRes = await fetch(`/api/public/albums/${encTok}/uploads/${sessionId}/chunk`, {
-      method: 'PUT',
-      headers: { 'content-range': `bytes ${offset}-${end - 1}/${file.size}` },
-      credentials: 'same-origin',
-      body: buf,
-    });
-    if (!chunkRes.ok) {
-      const errJson = (await chunkRes.json().catch(() => null)) as { error?: { message?: string } } | null;
-      throw new Error(errJson?.error?.message ?? 'Chunk upload failed');
-    }
-    offset = end;
-    onProgress(offset, file.size);
-  }
-
-  const compRes = await fetch(`/api/public/albums/${encTok}/uploads/${sessionId}/complete`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    credentials: 'same-origin',
-    body: '{}',
+  const res = await uploadResumableFile({
+    file,
+    session: initJson.data,
+    chunkEndpoint: `/api/public/albums/${encTok}/uploads/${sessionId}/chunk`,
+    completeEndpoint: `/api/public/albums/${encTok}/uploads/${sessionId}/complete`,
+    onProgress: (uploaded, total) => onProgress(uploaded, total),
   });
-  if (!compRes.ok) {
-    const errJson = (await compRes.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new Error(errJson?.error?.message ?? 'Upload verification failed');
-  }
-  return 'uploaded';
+  return res.outcome;
 }

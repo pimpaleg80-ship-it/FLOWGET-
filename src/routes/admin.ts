@@ -6,6 +6,7 @@ import { getClientIp, writeAuditLog } from '../context.ts';
 import { authenticateAdmin } from '../middleware/auth.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
 import { attachAdminSaasRoutes } from './admin-saas.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -40,7 +41,7 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
 
     const parsed = inviteSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const email = parsed.data.email.toLowerCase();
@@ -161,7 +162,7 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
 
     const parsed = statusSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const ph = await appCtx.db.get<{ id: string; profile_id: string; status: string }>(
@@ -203,7 +204,7 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
 
     const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const ph = await appCtx.db.get<{ id: string; profile_id: string }>(
@@ -250,7 +251,7 @@ export function createAdminRoutes(appCtx: AppContext): Hono {
 
     const parsed = transferOwnerSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const event = await appCtx.db.get<{ id: string; photographer_id: string }>(

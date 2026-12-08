@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 
 const LEGACY_TOKEN_KEY = 'fg-admin-jwt';
 const LEGACY_REFRESH_KEY = 'fg-admin-refresh';
@@ -89,11 +90,11 @@ export function useAdminAuth(): AdminAuthState {
         data?: { profile?: { email: string; role: string } };
       };
       if (!res.ok || !json.ok || !json.data?.profile) {
-        setError(json.error?.message ?? 'Login failed');
+        setError(toFriendlyErrorMessage(json.error?.message, 'Unable to sign in. Please check your credentials.'));
         return;
       }
       if (json.data.profile.role !== 'admin') {
-        setError('Admin privileges are required to access /admin');
+        setError('Administrator privileges are required to sign in here.');
         return;
       }
       setEmail(json.data.profile.email);

@@ -66,13 +66,14 @@ export class AlbumAccessService {
     }
     const now = Date.now();
     if (
+      row.event_status === 'expired' ||
       (row.token_expires_at && Date.parse(row.token_expires_at) <= now) ||
       (row.event_expires_at && Date.parse(row.event_expires_at) <= now) ||
       (row.event_expiry_at && Date.parse(row.event_expiry_at) <= now) ||
       (row.cleanup_status && row.cleanup_status !== 'none')
     ) {
       return new Response(
-        JSON.stringify({ ok: false, error: { code: 'TOKEN_EXPIRED', message: 'This album share link has expired' } }),
+        JSON.stringify({ ok: false, error: { code: 'TOKEN_EXPIRED', message: 'This album has expired and is no longer available in the gallery.' } }),
         { status: 410, headers: { 'content-type': 'application/json' } },
       );
     }

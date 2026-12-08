@@ -7,6 +7,7 @@ import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { CouponsService } from '../services/billing/coupons.service.ts';
 import { InvoiceService } from '../services/billing/invoice.service.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 function handleErr(c: Context, err: unknown) {
   if (err instanceof EntitlementError) {
@@ -134,7 +135,7 @@ export function createBillingRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = validateCouponSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const plan = await plans.getPlanById(parsed.data.plan_id);

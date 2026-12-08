@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FolderOpen, HardDrive, Link2, RefreshCw, Unplug } from 'lucide-react';
 import type { StudioDriveStatus } from '../../shared/types/studio.ts';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 
 interface DriveConnectionCardProps {
   drive: StudioDriveStatus | null;
@@ -28,7 +29,7 @@ export function DriveConnectionCard({
     try {
       await fn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Drive action failed');
+      setError(toFriendlyErrorMessage(err, 'Could not complete Google Drive action. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -65,9 +66,9 @@ export function DriveConnectionCard({
                   : needsReconnect
                     ? 'Reconnect required'
                     : drive?.mode === 'local'
-                      ? 'Local fallback'
+                      ? 'Standard storage'
                       : isNotConfigured
-                        ? 'OAuth setup needed'
+                        ? 'Setup unavailable'
                         : 'Disconnected'}
               </span>
             </div>
@@ -75,7 +76,7 @@ export function DriveConnectionCard({
               {isConnected && drive?.email
                 ? `${drive.email} · FLUXGET/Albums${drive.albums_folder_id ? '' : ' (initializing)'}`
                 : needsReconnect
-                  ? drive?.error ?? 'Authorization expired or revoked. Reconnect to resume uploads.'
+                  ? toFriendlyErrorMessage(drive?.error, 'Your Google Drive connection needs attention. Reconnect to resume uploads.')
                   : isNotConfigured
                     ? 'Cloud storage connection is currently unavailable.'
                     : 'Connect your Google account to organize event albums under FLUXGET/Albums.'}

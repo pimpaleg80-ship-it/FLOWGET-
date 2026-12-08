@@ -8,6 +8,7 @@ import { authenticateAdmin, authenticateSuperAdmin } from '../middleware/auth.ts
 import { CouponsService } from '../services/billing/coupons.service.ts';
 import { InvoiceService } from '../services/billing/invoice.service.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
+import { AdminAlbumExpiryService } from '../services/admin/album-expiry.service.ts';
 import { ReconciliationService } from '../services/payments/reconciliation.service.ts';
 import {
   buildUpiPaymentUri,
@@ -15,6 +16,7 @@ import {
   renderQrDataUrl,
   UpiPaymentService,
 } from '../services/payments/upi.service.ts';
+import { sanitizeUserErrorMessage, validationErrorResponse } from './http-errors.ts';
 
 function handleErr(c: Context, err: unknown) {
   if (err instanceof EntitlementError) {
@@ -147,12 +149,20 @@ const csvImportSchema = z.object({
   }),
 });
 
+const deleteExpiredAlbumSchema = z.object({
+  confirm: z.literal(true),
+  override_active: z.boolean().optional(),
+  override_reason: z.string().max(300).optional(),
+  retry_job_id: z.string().uuid().optional(),
+});
+
 export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
   const plans = new PlansService(appCtx);
   const coupons = new CouponsService(appCtx);
   const upi = new UpiPaymentService(appCtx);
   const invoices = new InvoiceService(appCtx);
   const recon = new ReconciliationService(appCtx);
+  const albumExpiry = new AdminAlbumExpiryService(appCtx);
 
   app.get('/overview', async (c) => {
     const actor = await authenticateAdmin(c, appCtx);
@@ -355,7 +365,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = createPlanSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const created = await plans.createPlan(parsed.data);
       await writeAuditLog(appCtx, {
@@ -377,7 +387,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = updatePlanSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     const updated = await plans.updatePlan(c.req.param('planId'), parsed.data);
     if (!updated) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Plan not found' } }, 404);
     await writeAuditLog(appCtx, {
@@ -497,7 +507,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = assignPlanSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const entitlement = await plans.assignPlanToPhotographer({
         photographerId: c.req.param('photographerId'),
@@ -814,7 +824,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = couponSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const created = await coupons.createCoupon(parsed.data);
       return c.json({ ok: true, data: { coupon: created } }, 201);
@@ -881,7 +891,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = approvePaymentSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const res = await recon.approvePaymentAndActivate(actor.profileId, c.req.param('paymentId'), parsed.data);
       await writeAuditLog(appCtx, {
@@ -903,7 +913,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = rejectPaymentSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const res = await recon.rejectPayment(actor.profileId, c.req.param('paymentId'), parsed.data.reason);
       await writeAuditLog(appCtx, {
@@ -933,7 +943,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = manualBankSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const txn = await recon.addManualTransaction(actor.profileId, parsed.data);
       return c.json({ ok: true, data: { transaction: txn } }, 201);
@@ -946,7 +956,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = csvPreviewSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const preview = await recon.previewCsv(parsed.data.csv_text, parsed.data.mapping);
       return c.json({ ok: true, data: preview });
@@ -959,7 +969,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = csvImportSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const result = await recon.importCsvBatch(
         actor.profileId,
@@ -1164,7 +1174,7 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     const actor = await authenticateSuperAdmin(c, appCtx);
     if (actor instanceof Response) return actor;
     const parsed = upiSettingsSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    if (!parsed.success) return validationErrorResponse(c, parsed.error);
     try {
       const updated = await upi.updateSettings(actor.profileId, parsed.data);
       await writeAuditLog(appCtx, {
@@ -1202,4 +1212,94 @@ export function attachAdminSaasRoutes(app: Hono, appCtx: AppContext): void {
     ]);
     return c.json({ ok: true, data: { admin_logs: adminLogs, payment_logs: paymentLogs } });
   });
+
+  // ---------------------------------------------------------------------------
+  // Admin Album Expiry & Manual FluxGet-Only Cleanup Management
+  // ---------------------------------------------------------------------------
+  app.get('/album-expiry/overview', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const summary = await albumExpiry.getOverview();
+    return c.json({ ok: true, data: summary });
+  });
+
+  app.get('/album-expiry/albums', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const tabParam = c.req.query('tab');
+    const tab =
+      tabParam === 'active' || tabParam === 'expiring_soon' || tabParam === 'expired' || tabParam === 'all'
+        ? tabParam
+        : 'all';
+    const data = await albumExpiry.listAlbums({
+      tab,
+      plan: c.req.query('plan'),
+      status: c.req.query('status'),
+      photographer_id: c.req.query('photographer_id'),
+      date_from: c.req.query('date_from'),
+      date_to: c.req.query('date_to'),
+      q: c.req.query('q'),
+      sort: c.req.query('sort'),
+      page: Number(c.req.query('page') || 1),
+      limit: Number(c.req.query('limit') || 20),
+    });
+    return c.json({ ok: true, data });
+  });
+
+  app.get('/album-expiry/history', async (c) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const data = await albumExpiry.listHistory({
+      q: c.req.query('q'),
+      status: c.req.query('status'),
+      plan: c.req.query('plan'),
+      page: Number(c.req.query('page') || 1),
+      limit: Number(c.req.query('limit') || 20),
+    });
+    return c.json({ ok: true, data });
+  });
+
+  const handleManualAlbumDelete = async (c: Context, jobIdOverride?: string) => {
+    const actor = await authenticateAdmin(c, appCtx);
+    if (actor instanceof Response) return actor;
+    const parsed = deleteExpiredAlbumSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'Explicit confirmation is required' } }, 400);
+    }
+    const albumId = c.req.param('albumId') ?? '';
+    try {
+      const res = await albumExpiry.deleteAlbumFromFluxget({
+        albumId,
+        adminProfileId: actor.profileId,
+        adminEmail: actor.email,
+        overrideActive: parsed.data.override_active,
+        overrideReason: parsed.data.override_reason,
+        retryJobId: jobIdOverride ?? parsed.data.retry_job_id,
+      });
+      await writeAuditLog(appCtx, {
+        actorProfileId: actor.profileId,
+        actorRole: 'admin',
+        action: 'admin.album.manual_cleanup',
+        resourceType: 'event',
+        resourceId: albumId,
+        metadata: {
+          already_deleted: res.already_deleted,
+          total_records_removed: res.total_records_removed,
+          drive_preserved: true,
+          preserved_drive_folder_id: res.preserved_drive_folder_id ?? null,
+          override_active: Boolean(parsed.data.override_active),
+        },
+        ip: getClientIp(c),
+      });
+      return c.json({ ok: true, data: res });
+    } catch (err) {
+      if (err instanceof EntitlementError) return handleErr(c, err);
+      console.error('[admin-saas] manual album cleanup failed:', err);
+      const msg = sanitizeUserErrorMessage(err, 'Unable to complete album cleanup. Please try again.');
+      return c.json({ ok: false, error: { code: 'CLEANUP_FAILED', message: msg } }, 500);
+    }
+  };
+
+  app.post('/album-expiry/albums/:albumId/delete', (c) => handleManualAlbumDelete(c));
+  app.post('/album-expiry/albums/:albumId/retry', (c) => handleManualAlbumDelete(c));
 }

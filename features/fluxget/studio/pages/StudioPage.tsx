@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Archive, CheckCircle2, Eye, MapPin, MessageCircle, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
-import type {
-  CreateEventInput,
-  MediaQueryOptions,
-  StudioDriveStatus,
-  StudioEvent,
-  StudioMediaItem,
-  UpdateEventInput,
-  UploadProgressItem,
+import {
+  getUploadBatchLimitError,
+  MAX_UPLOAD_FILES_PER_BATCH,
+  type CreateEventInput,
+  type MediaQueryOptions,
+  type StudioDriveStatus,
+  type StudioEvent,
+  type StudioMediaItem,
+  type UpdateEventInput,
+  type UploadProgressItem,
 } from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
 import { buildWhatsAppContactUrl } from '../../shared/utils/whatsapp.ts';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 import { AlbumSettingsPanel } from '../components/AlbumSettingsPanel.tsx';
 import { DriveConnectionCard } from '../components/DriveConnectionCard.tsx';
 import { EventPhotoGrid } from '../components/EventPhotoGrid.tsx';
@@ -29,6 +32,23 @@ import * as billingService from '../services/billingService.ts';
 import type { EventMemberDto, StudioEntitlement } from '../services/billingService.ts';
 import * as studioService from '../services/studioService.ts';
 import '../studio.css';
+
+function formatDriveRedirectError(code: string): string {
+  const key = code.trim().toLowerCase();
+  if (key === 'access_denied' || key === 'oauth_denied') {
+    return 'Google Drive connection was cancelled.';
+  }
+  if (key === 'not_configured' || key === 'google_oauth_not_configured') {
+    return 'Google Drive connection is currently unavailable.';
+  }
+  if (key === 'missing_refresh_token') {
+    return 'Google did not grant ongoing Drive access. Remove FluxGet in Google Account permissions and reconnect.';
+  }
+  if (key.includes('expired') || key.includes('state')) {
+    return 'Your Google Drive connection session expired. Please try connecting again.';
+  }
+  return 'Could not connect Google Drive. Please try again.';
+}
 
 export function StudioPage() {
   const auth = useStudioAuth();
@@ -49,11 +69,14 @@ export function StudioPage() {
   const [guestPreviewOpen, setGuestPreviewOpen] = useState(false);
   const [guestPreviewMode, setGuestPreviewMode] = useState<'cover' | 'gallery'>('cover');
   const [queue, setQueue] = useState<UploadProgressItem[]>([]);
+  const [uploadConcurrency, setUploadConcurrency] = useState<2 | 3>(2);
+  const [uploadPaused, setUploadPaused] = useState(false);
+  const [uploadSpeedMBps, setUploadSpeedMBps] = useState(0);
   const [notice, setNotice] = useState<string | null>(() => {
     const d = searchParams.get('drive');
     const e = searchParams.get('drive_error');
     if (d === 'connected') return 'Google Drive connected! Your FLUXGET/Albums workspace is ready.';
-    if (e) return `Google Drive connection did not complete (${e.replace(/_/g, ' ')}).`;
+    if (e) return formatDriveRedirectError(e);
     return null;
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -76,6 +99,15 @@ export function StudioPage() {
 
   const timerRef = useRef<number | null>(null);
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
+  const preparedMapRef = useRef<Map<string, studioService.PreparedUploadSession>>(new Map());
+  const cancelSetRef = useRef<Set<string>>(new Set());
+  const pausedRef = useRef(false);
+  const uploadConcurrencyRef = useRef<2 | 3>(2);
+  const failureStreakRef = useRef(0);
+  const speedWindowRef = useRef<Array<{ ts: number; bytes: number }>>([]);
+  const lastProgressPaintRef = useRef<Map<string, number>>(new Map());
+  const processingLoopAlbumsRef = useRef<Set<string>>(new Set());
+  const deleteInFlightRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.style.backgroundColor = '#ffffff';
@@ -138,7 +170,7 @@ export function StudioPage() {
       .catch((err) => {
         if (active) {
           setEntitlementLoading(false);
-          flash(err instanceof Error ? err.message : 'Failed to load Studio');
+          flash(toFriendlyErrorMessage(err, 'Could not load your studio workspace. Please refresh.'));
         }
       });
     return () => {
@@ -193,7 +225,7 @@ export function StudioPage() {
         setMediaTotal(res.total);
         setMediaHasMore(res.has_more);
       } catch (err) {
-        setMediaError(err instanceof Error ? err.message : 'Failed to load Drive media');
+        setMediaError(toFriendlyErrorMessage(err, 'Could not load album photos. Please try again.'));
       } finally {
         setMediaLoading(false);
       }
@@ -215,7 +247,7 @@ export function StudioPage() {
         setMediaError(null);
       })
       .catch((err) => {
-        if (active) setMediaError(err instanceof Error ? err.message : 'Failed to load Drive media');
+        if (active) setMediaError(toFriendlyErrorMessage(err, 'Could not load album photos. Please try again.'));
       })
       .finally(() => {
         if (active) setMediaLoading(false);
@@ -224,6 +256,234 @@ export function StudioPage() {
       active = false;
     };
   }, [auth.session, selectedId, mediaQuery]);
+
+  const recordSpeedDelta = useCallback((deltaBytes: number) => {
+    const now = Date.now();
+    if (deltaBytes > 0) {
+      speedWindowRef.current.push({ ts: now, bytes: deltaBytes });
+    }
+    const cutoff = now - 3500;
+    speedWindowRef.current = speedWindowRef.current.filter((entry) => entry.ts >= cutoff);
+    const total = speedWindowRef.current.reduce((s, e) => s + e.bytes, 0);
+    const spanSec =
+      speedWindowRef.current.length > 1
+        ? Math.max(0.4, (now - speedWindowRef.current[0].ts) / 1000)
+        : 1;
+    setUploadSpeedMBps(total > 0 ? Number(((total / (1024 * 1024)) / spanSec).toFixed(1)) : 0);
+  }, []);
+
+  const drainAlbumProcessingLoop = useCallback(
+    async (albumId: string) => {
+      if (!auth.session || processingLoopAlbumsRef.current.has(albumId)) return;
+      processingLoopAlbumsRef.current.add(albumId);
+      try {
+        while (true) {
+          const res = await studioService.processAlbumPendingUploads(auth.session, albumId, 6, 2).catch(() => null);
+          if (!res) break;
+          if (res.ready_ids.length > 0 || res.failed_ids.length > 0) {
+            const readySet = new Set(res.ready_ids);
+            const failedSet = new Set(res.failed_ids);
+            setQueue((q) =>
+              q.map((item) => {
+                if (!item.photoAssetId) return item;
+                if (readySet.has(item.photoAssetId)) return { ...item, status: 'done', progress: 100 };
+                if (failedSet.has(item.photoAssetId)) {
+                  return { ...item, status: 'error', error: "Couldn't create the gallery preview. Click retry to try again." };
+                }
+                return item;
+              }),
+            );
+          }
+          if (res.remaining === 0 || (res.processed === 0 && res.remaining > 0 && res.failed > 0)) break;
+        }
+        await Promise.all([
+          fetchMediaPage(albumId, { ...mediaQuery, page: 1 }, false),
+          loadWorkspace(false),
+        ]);
+      } finally {
+        processingLoopAlbumsRef.current.delete(albumId);
+      }
+    },
+    [auth.session, fetchMediaPage, loadWorkspace, mediaQuery],
+  );
+
+  const runQueueEntries = useCallback(
+    async (albumId: string, targets: Array<{ id: string; file: File }>) => {
+      if (!auth.session || targets.length === 0) return;
+
+      // Batch-initialize any targets without an active prepared session (50 files per API request)
+      const uninitialized = targets.filter((t) => !preparedMapRef.current.has(t.id));
+      for (let i = 0; i < uninitialized.length; i += 50) {
+        if (pausedRef.current) break;
+        const slice = uninitialized.slice(i, i + 50);
+        const preparedInputs: Array<{
+          id: string;
+          payload: {
+            client_upload_id: string;
+            filename: string;
+            mime_type: string;
+            byte_size: number;
+            sha256_hash?: string;
+          };
+        }> = [];
+        // Compute hashes 4 at a time to avoid allocating 100+ file buffers in memory at once
+        for (let j = 0; j < slice.length; j += 4) {
+          const chunk = slice.slice(j, j + 4);
+          const hashed = await Promise.all(
+            chunk.map(async ({ id, file }) => {
+              const sha = await studioService.computeSha256Hex(file).catch(() => undefined);
+              return {
+                id,
+                payload: {
+                  client_upload_id: `${file.name}-${file.size}-${sha ? sha.slice(0, 12) : String(file.lastModified)}`,
+                  filename: file.name,
+                  mime_type: file.type || 'application/octet-stream',
+                  byte_size: file.size,
+                  ...(sha ? { sha256_hash: sha } : {}),
+                },
+              };
+            }),
+          );
+          preparedInputs.push(...hashed);
+        }
+
+        const initResults = await studioService.batchInitStudioUploads(
+          auth.session,
+          albumId,
+          preparedInputs.map((p) => p.payload),
+        );
+        const idByClient = new Map(preparedInputs.map((p) => [p.payload.client_upload_id, p.id]));
+        const dupIds = new Set<string>();
+        const errByItem = new Map<string, string>();
+        for (const r of initResults) {
+          const itemId = idByClient.get(r.client_upload_id);
+          if (!itemId) continue;
+          if (r.ok && r.data) {
+            preparedMapRef.current.set(itemId, r.data);
+          } else if (r.status === 409 || r.code === 'DUPLICATE_PHOTO') {
+            dupIds.add(itemId);
+          } else {
+            errByItem.set(itemId, r.message ?? 'Upload initialization failed');
+          }
+        }
+        if (dupIds.size > 0 || errByItem.size > 0) {
+          setQueue((q) =>
+            q.map((item) => {
+              if (dupIds.has(item.id)) return { ...item, status: 'duplicate', progress: 100, uploadedBytes: item.totalBytes };
+              const msg = errByItem.get(item.id);
+              if (msg) return { ...item, status: 'error', error: msg };
+              return item;
+            }),
+          );
+        }
+      }
+
+      const workList = targets.filter((t) => preparedMapRef.current.has(t.id));
+      let cursor = 0;
+
+      const worker = async (slotIndex: number) => {
+        while (true) {
+          if (pausedRef.current) break;
+          // Auto-throttle concurrency on repeated errors to protect unstable connections
+          const allowedSlots = failureStreakRef.current >= 2 ? 1 : uploadConcurrencyRef.current;
+          if (slotIndex >= allowedSlots) {
+            await new Promise((r) => setTimeout(r, 250));
+            if (cursor >= workList.length) break;
+            continue;
+          }
+          const idx = cursor++;
+          if (idx >= workList.length) break;
+
+          const { id: itemId, file } = workList[idx];
+          const prepared = preparedMapRef.current.get(itemId);
+          if (!prepared) continue;
+
+          const controller = new AbortController();
+          abortMapRef.current.set(itemId, controller);
+          setQueue((q) =>
+            q.map((item) =>
+              item.id === itemId ? { ...item, status: 'uploading', progress: Math.max(item.progress, 2), error: undefined } : item,
+            ),
+          );
+
+          try {
+            const res = await studioService.uploadStudioMediaPrepared(
+              auth.session!,
+              albumId,
+              file,
+              prepared,
+              (uploadedBytes, totalBytes, deltaBytes) => {
+                if (deltaBytes > 0) recordSpeedDelta(deltaBytes);
+                const nowTs = Date.now();
+                const lastPaint = lastProgressPaintRef.current.get(itemId) ?? 0;
+                if (uploadedBytes < totalBytes && nowTs - lastPaint < 90) return;
+                lastProgressPaintRef.current.set(itemId, nowTs);
+                const progress = totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 100;
+                setQueue((q) =>
+                  q.map((item) => (item.id === itemId ? { ...item, uploadedBytes, progress, status: 'uploading' } : item)),
+                );
+              },
+              {
+                signal: controller.signal,
+                directChunkSize: studioService.DEFAULT_DIRECT_CHUNK_SIZE,
+                deferProcessing: true,
+                shouldCancelOnAbort: () => cancelSetRef.current.has(itemId),
+              },
+            );
+
+            failureStreakRef.current = 0;
+            preparedMapRef.current.delete(itemId);
+            setQueue((q) =>
+              q.map((item) =>
+                item.id === itemId
+                  ? {
+                      ...item,
+                      uploadedBytes: item.totalBytes,
+                      progress: 100,
+                      status: res.processing ? 'processing' : 'done',
+                      photoAssetId: res.photoAssetId,
+                    }
+                  : item,
+              ),
+            );
+            if (res.processing) {
+              void drainAlbumProcessingLoop(albumId);
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              const wasCancelled = cancelSetRef.current.delete(itemId);
+              if (wasCancelled) preparedMapRef.current.delete(itemId);
+              setQueue((q) =>
+                q.map((item) =>
+                  item.id === itemId ? { ...item, status: wasCancelled ? 'cancelled' : 'paused' } : item,
+                ),
+              );
+            } else {
+              failureStreakRef.current += 1;
+              const msg = toFriendlyErrorMessage(err, "We couldn't upload this photo. Please try again.");
+              if (err instanceof Error && (err.message.includes('404') || err.message.includes('410'))) {
+                preparedMapRef.current.delete(itemId);
+              }
+              setQueue((q) =>
+                q.map((item) => (item.id === itemId ? { ...item, status: 'error', error: msg } : item)),
+              );
+            }
+          } finally {
+            abortMapRef.current.delete(itemId);
+            lastProgressPaintRef.current.delete(itemId);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: 3 }, (_, slot) => worker(slot)));
+      recordSpeedDelta(0);
+      await Promise.all([
+        fetchMediaPage(albumId, { ...mediaQuery, page: 1 }, false),
+        loadWorkspace(false),
+      ]);
+    },
+    [auth.session, drainAlbumProcessingLoop, fetchMediaPage, loadWorkspace, mediaQuery, recordSpeedDelta],
+  );
 
   if (!auth.session) {
     return (
@@ -255,87 +515,108 @@ export function StudioPage() {
   const activeSession = auth.session;
   const activeEvent = events.find((e) => e.id === selectedId) ?? null;
 
-  const runUploadItem = async (itemId: string, albumId: string, file: File) => {
-    const controller = new AbortController();
-    abortMapRef.current.set(itemId, controller);
-    try {
-      const result = await studioService.uploadStudioMedia(
-        activeSession,
-        albumId,
-        file,
-        (uploadedBytes, totalBytes) => {
-          const progress = totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 100;
-          setQueue((q) =>
-            q.map((item) =>
-              item.id === itemId ? { ...item, uploadedBytes, progress, status: 'uploading' } : item,
-            ),
-          );
-        },
-        controller.signal,
-      );
-      const nextStatus: UploadProgressItem['status'] = result === 'duplicate' ? 'duplicate' : 'done';
-      setQueue((q) =>
-        q.map((item) =>
-          item.id === itemId ? { ...item, uploadedBytes: item.totalBytes, progress: 100, status: nextStatus } : item,
-        ),
-      );
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setQueue((q) => q.map((item) => (item.id === itemId ? { ...item, status: 'cancelled' } : item)));
-      } else {
-        const msg = err instanceof Error ? err.message : 'Upload failed';
-        setQueue((q) => q.map((item) => (item.id === itemId ? { ...item, status: 'error', error: msg } : item)));
-      }
-    } finally {
-      abortMapRef.current.delete(itemId);
-    }
-  };
-
   const handleUploadFiles = (albumId: string, files: File[]) => {
+    const err = getUploadBatchLimitError(files.length);
+    if (err) {
+      flash(err);
+      return;
+    }
+    pausedRef.current = false;
+    setUploadPaused(false);
+    failureStreakRef.current = 0;
+
     const batch = files.map((file) => ({
       file,
+      id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       item: {
-        id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: '',
         albumId,
         filename: file.name,
         mimeType: file.type || 'application/octet-stream',
         totalBytes: file.size,
         uploadedBytes: 0,
-        progress: 5,
-        status: 'uploading' as const,
+        progress: 0,
+        status: 'queued' as UploadProgressItem['status'],
         file,
       },
     }));
-    setQueue((q) => [...batch.map((b) => b.item), ...q].slice(0, 30));
+    for (const entry of batch) {
+      entry.item.id = entry.id;
+    }
+    setQueue((q) => [...batch.map((b) => b.item), ...q].slice(0, MAX_UPLOAD_FILES_PER_BATCH));
 
-    void (async () => {
-      for (const { item, file } of batch) {
-        await runUploadItem(item.id, albumId, file);
-      }
-      await Promise.all([
-        fetchMediaPage(albumId, { ...mediaQuery, page: 1 }, false),
-        loadWorkspace(false),
-      ]);
-    })();
+    void runQueueEntries(
+      albumId,
+      batch.map((b) => ({ id: b.id, file: b.file })),
+    ).catch((initErr) => {
+      const msg = toFriendlyErrorMessage(initErr, 'We could not start uploading this batch. Please try again.');
+      flash(msg);
+      const ids = new Set(batch.map((b) => b.id));
+      setQueue((q) => q.map((item) => (ids.has(item.id) && item.status === 'queued' ? { ...item, status: 'error', error: msg } : item)));
+    });
   };
 
   const handleCancelUpload = (itemId: string) => {
-    abortMapRef.current.get(itemId)?.abort();
+    cancelSetRef.current.add(itemId);
+    const ctrl = abortMapRef.current.get(itemId);
+    if (ctrl) {
+      ctrl.abort();
+    } else {
+      preparedMapRef.current.delete(itemId);
+      setQueue((q) => q.map((item) => (item.id === itemId ? { ...item, status: 'cancelled' } : item)));
+    }
+  };
+
+  const handlePauseBatch = () => {
+    pausedRef.current = true;
+    setUploadPaused(true);
+    for (const ctrl of abortMapRef.current.values()) {
+      ctrl.abort();
+    }
+  };
+
+  const handleResumeBatch = (albumId: string) => {
+    pausedRef.current = false;
+    setUploadPaused(false);
+    failureStreakRef.current = 0;
+    const resumable = queue
+      .filter((item) => item.albumId === albumId && (item.status === 'paused' || item.status === 'queued') && item.file)
+      .map((item) => ({ id: item.id, file: item.file! }));
+    if (resumable.length === 0) return;
+    setQueue((q) =>
+      q.map((item) =>
+        item.albumId === albumId && item.status === 'paused' ? { ...item, status: 'queued' } : item,
+      ),
+    );
+    void runQueueEntries(albumId, resumable);
   };
 
   const handleRetryUpload = (item: UploadProgressItem) => {
     if (!item.file) return;
+    pausedRef.current = false;
+    setUploadPaused(false);
     setQueue((q) =>
       q.map((entry) =>
-        entry.id === item.id ? { ...entry, status: 'uploading', progress: 5, error: undefined } : entry,
+        entry.id === item.id ? { ...entry, status: 'queued', progress: 0, error: undefined } : entry,
       ),
     );
-    void runUploadItem(item.id, item.albumId, item.file).then(async () => {
-      await Promise.all([
-        fetchMediaPage(item.albumId, { ...mediaQuery, page: 1 }, false),
-        loadWorkspace(false),
-      ]);
-    });
+    void runQueueEntries(item.albumId, [{ id: item.id, file: item.file }]);
+  };
+
+  const handleRetryAllFailed = (albumId: string) => {
+    const failedItems = queue.filter((i) => i.albumId === albumId && i.status === 'error' && i.file);
+    if (failedItems.length === 0) return;
+    pausedRef.current = false;
+    setUploadPaused(false);
+    failureStreakRef.current = 0;
+    const idSet = new Set(failedItems.map((f) => f.id));
+    setQueue((q) =>
+      q.map((entry) => (idSet.has(entry.id) ? { ...entry, status: 'queued', progress: 0, error: undefined } : entry)),
+    );
+    void runQueueEntries(
+      albumId,
+      failedItems.map((f) => ({ id: f.id, file: f.file! })),
+    );
   };
 
   const handleCreate = async (input: CreateEventInput) => {
@@ -359,12 +640,16 @@ export function StudioPage() {
   };
 
   const handleConfirmDelete = async (mode: PhotoDeleteMode) => {
-    if (!activeEvent || !deleteTarget || deleteBusy) return;
+    if (!activeEvent || !deleteTarget || deleteBusy || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
     setDeleteBusy(true);
     setDeleteError(null);
+    const removedIds = new Set(deleteTarget.fileIds);
     try {
       await studioService.deleteStudioMediaBatch(activeSession, activeEvent.id, deleteTarget.fileIds, mode);
       setLightboxIndex(null);
+      setMediaItems((prev) => prev.filter((item) => !removedIds.has(item.id)));
+      setMediaTotal((prev) => Math.max(0, prev - removedIds.size));
       await Promise.all([
         fetchMediaPage(activeEvent.id, { ...mediaQuery, page: 1 }, false),
         loadWorkspace(false),
@@ -379,11 +664,10 @@ export function StudioPage() {
       );
     } catch (err) {
       setDeleteError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not complete deletion. Please try again.',
+        toFriendlyErrorMessage(err, 'Could not complete deletion. Please try again.'),
       );
     } finally {
+      deleteInFlightRef.current = false;
       setDeleteBusy(false);
     }
   };
@@ -529,7 +813,7 @@ export function StudioPage() {
                               setEntitlement(next);
                               flash('14-day Free Trial started (1 album, up to 6 images)');
                             })
-                            .catch((err) => flash(err instanceof Error ? err.message : 'Trial start failed'))
+                            .catch((err) => flash(toFriendlyErrorMessage(err, 'Could not start free trial. Please try again.')))
                         }
                       >
                         Start Free Trial
@@ -589,7 +873,7 @@ export function StudioPage() {
                                 setUpgradeOpen(false);
                                 flash(`${tier.name} request submitted — contact us on WhatsApp to complete manual payment`);
                               })
-                              .catch((err) => flash(err instanceof Error ? err.message : 'Could not submit plan request'))
+                              .catch((err) => flash(toFriendlyErrorMessage(err, 'Could not submit plan request. Please try again.')))
                               .finally(() => setRequestBusySlug(null));
                           }}
                           className="fg-btn pri w-full justify-center !py-1.5 !text-[12.5px] disabled:opacity-50"
@@ -864,6 +1148,16 @@ export function StudioPage() {
                 <EventUploadDropzone
                   eventId={activeEvent.id}
                   queue={queue}
+                  concurrency={uploadConcurrency}
+                  isPaused={uploadPaused}
+                  speedMBps={uploadSpeedMBps}
+                  onConcurrencyChange={(next) => {
+                    uploadConcurrencyRef.current = next;
+                    setUploadConcurrency(next);
+                  }}
+                  onPauseBatch={handlePauseBatch}
+                  onResumeBatch={() => handleResumeBatch(activeEvent.id)}
+                  onRetryAllFailed={() => handleRetryAllFailed(activeEvent.id)}
                   trialInfo={
                     entitlement?.subscription?.is_trial || entitlement?.plan?.is_trial
                       ? {
@@ -879,7 +1173,15 @@ export function StudioPage() {
                   onCancelUpload={handleCancelUpload}
                   onRetryUpload={handleRetryUpload}
                   onClearFinished={() =>
-                    setQueue((q) => q.filter((item) => item.status === 'uploading' || item.status === 'queued'))
+                    setQueue((q) =>
+                      q.filter(
+                        (item) =>
+                          item.status === 'uploading' ||
+                          item.status === 'queued' ||
+                          item.status === 'processing' ||
+                          item.status === 'paused',
+                      ),
+                    )
                   }
                 />
                 <EventQrCard
@@ -922,7 +1224,7 @@ export function StudioPage() {
                   try {
                     await studioService.downloadStudioZip(activeSession, activeEvent.id, activeEvent.name, ids);
                   } catch (err) {
-                    flash(err instanceof Error ? err.message : 'ZIP download failed');
+                    flash(toFriendlyErrorMessage(err, 'Could not create download archive. Please try again.'));
                   }
                 }}
                 onSetCover={async (fileId) => {
@@ -965,7 +1267,7 @@ export function StudioPage() {
                             setMembers(await billingService.fetchEventMembers(activeSession, activeEvent.id));
                             flash('Co-photographer added');
                           })
-                          .catch((err) => flash(err instanceof Error ? err.message : 'Failed to add member'))
+                          .catch((err) => flash(toFriendlyErrorMessage(err, 'Could not add team photographer. Please try again.')))
                       }
                     >
                       Add

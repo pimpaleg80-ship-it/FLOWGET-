@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { previewPath, type AppContext } from '../../context.ts';
 import { isRawMime } from '../../security/magic-bytes.ts';
+import { AlbumService } from '../albums/album.service.ts';
 import { processImageWithSharp } from './sharp-processor.service.ts';
 
 interface ClaimedJobRow {
@@ -28,6 +29,7 @@ interface PhotoJobAssetRow {
 
 interface EventFoldersRow {
   id: string;
+  drive_folder_id: string | null;
   storage_folder_id: string | null;
   thumbnail_folder_id: string | null;
   preview_folder_id: string | null;
@@ -46,16 +48,45 @@ export class ImageJobService {
     this.workerId = workerId;
   }
 
-  private async ensureDriveVariantFolders(photographerId: string, eventId: string): Promise<EventFoldersRow | null> {
-    const ev = await this.ctx.db.get<EventFoldersRow>(
-      `SELECT id, storage_folder_id, thumbnail_folder_id, preview_folder_id, large_preview_folder_id
+  private async ensureDriveVariantFolders(
+    photographerId: string,
+    eventId: string,
+    folderCache?: Map<string, EventFoldersRow | null>,
+  ): Promise<EventFoldersRow | null> {
+    if (folderCache?.has(eventId)) {
+      return folderCache.get(eventId) ?? null;
+    }
+    let ev = await this.ctx.db.get<EventFoldersRow>(
+      `SELECT id, drive_folder_id, storage_folder_id, thumbnail_folder_id, preview_folder_id, large_preview_folder_id
        FROM events WHERE id = $1`,
       [eventId],
     );
-    if (!ev || !ev.storage_folder_id || !this.ctx.gdrive) return ev ?? null;
-    if (ev.thumbnail_folder_id && ev.preview_folder_id && ev.large_preview_folder_id) return ev;
+    if (!ev || !this.ctx.gdrive) {
+      folderCache?.set(eventId, ev ?? null);
+      return ev ?? null;
+    }
+    let albumFolderId = ev.drive_folder_id ?? ev.storage_folder_id;
+    if (!albumFolderId) {
+      const ensured = await new AlbumService(this.ctx).ensureAlbumDriveFolders(photographerId, eventId).catch(() => null);
+      if (ensured?.folderId) {
+        ev = await this.ctx.db.get<EventFoldersRow>(
+          `SELECT id, drive_folder_id, storage_folder_id, thumbnail_folder_id, preview_folder_id, large_preview_folder_id
+           FROM events WHERE id = $1`,
+          [eventId],
+        );
+        albumFolderId = ev?.drive_folder_id ?? ev?.storage_folder_id ?? ensured.folderId;
+      }
+    }
+    if (!ev || !albumFolderId) {
+      folderCache?.set(eventId, ev ?? null);
+      return ev ?? null;
+    }
+    if (ev.thumbnail_folder_id && ev.preview_folder_id && ev.large_preview_folder_id) {
+      folderCache?.set(eventId, ev);
+      return ev;
+    }
 
-    const created = await this.ctx.gdrive.drive.ensureVariantFolders(photographerId, ev.storage_folder_id);
+    const created = await this.ctx.gdrive.drive.ensureVariantFolders(photographerId, albumFolderId);
     await this.ctx.db.run(
       `UPDATE events
        SET thumbnail_folder_id = COALESCE(thumbnail_folder_id, $1),
@@ -71,13 +102,16 @@ export class ImageJobService {
         eventId,
       ],
     );
-    return {
+    const resolved: EventFoldersRow = {
       id: ev.id,
-      storage_folder_id: ev.storage_folder_id,
+      drive_folder_id: albumFolderId,
+      storage_folder_id: albumFolderId,
       thumbnail_folder_id: ev.thumbnail_folder_id ?? created.thumbnailFolderId,
       preview_folder_id: ev.preview_folder_id ?? created.previewFolderId,
       large_preview_folder_id: ev.large_preview_folder_id ?? created.largePreviewFolderId,
     };
+    folderCache?.set(eventId, resolved);
+    return resolved;
   }
 
   async recoverStaleJobs(): Promise<number> {
@@ -91,7 +125,7 @@ export class ImageJobService {
     return res.changes;
   }
 
-  async claimNextJob(specificPhotoId?: string): Promise<ClaimedJobRow | null> {
+  async claimNextJob(specificPhotoId?: string, eventId?: string): Promise<ClaimedJobRow | null> {
     const now = new Date().toISOString();
     const candidate = specificPhotoId
       ? await this.ctx.db.get<ClaimedJobRow>(
@@ -101,13 +135,21 @@ export class ImageJobService {
            ORDER BY created_at DESC LIMIT 1`,
           [specificPhotoId],
         )
-      : await this.ctx.db.get<ClaimedJobRow>(
-          `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
-           FROM processing_jobs
-           WHERE job_type = 'generate_preview' AND status = 'queued' AND run_after <= $1
-           ORDER BY created_at ASC LIMIT 1`,
-          [now],
-        );
+      : eventId
+        ? await this.ctx.db.get<ClaimedJobRow>(
+            `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
+             FROM processing_jobs
+             WHERE job_type = 'generate_preview' AND event_id = $1 AND status = 'queued' AND run_after <= $2
+             ORDER BY created_at ASC LIMIT 1`,
+            [eventId, now],
+          )
+        : await this.ctx.db.get<ClaimedJobRow>(
+            `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
+             FROM processing_jobs
+             WHERE job_type = 'generate_preview' AND status = 'queued' AND run_after <= $1
+             ORDER BY created_at ASC LIMIT 1`,
+            [now],
+          );
 
     if (!candidate) return null;
 
@@ -121,7 +163,10 @@ export class ImageJobService {
     return { ...candidate, attempts: candidate.attempts + 1 };
   }
 
-  async processJob(job: ClaimedJobRow): Promise<{ ok: boolean; skipped?: boolean; photoId?: string; error?: string }> {
+  async processJob(
+    job: ClaimedJobRow,
+    folderCache?: Map<string, EventFoldersRow | null>,
+  ): Promise<{ ok: boolean; skipped?: boolean; photoId?: string; error?: string }> {
     const photoId = job.photo_asset_id;
     if (!photoId) {
       await this.markSucceeded(job.id, { skipped: true });
@@ -159,16 +204,18 @@ export class ImageJobService {
         return { ok: true, skipped: true, photoId };
       }
 
-      const rawBuffer = await this.ctx.storage.getObjectBuffer(asset.photographer_id, asset.storage_object_id);
+      let rawBuffer: Buffer | null = await this.ctx.storage.getObjectBuffer(asset.photographer_id, asset.storage_object_id);
       const processed = await processImageWithSharp(rawBuffer, asset.id, asset.original_filename);
+      rawBuffer = null;
 
       let thumbId: string | null = null;
       let prevId: string | null = null;
       let largeId: string | null = null;
 
       if (asset.storage_provider === 'gdrive' && this.ctx.gdrive) {
-        const folders = await this.ensureDriveVariantFolders(asset.photographer_id, asset.event_id);
+        const folders = await this.ensureDriveVariantFolders(asset.photographer_id, asset.event_id, folderCache);
         if (folders?.thumbnail_folder_id && folders.preview_folder_id && folders.large_preview_folder_id) {
+          const preferMultipart = this.ctx.config.nodeEnv !== 'test';
           const [tId, pId, lId] = await Promise.all([
             this.ctx.gdrive.drive.uploadBufferResumable({
               photographerId: asset.photographer_id,
@@ -176,6 +223,7 @@ export class ImageJobService {
               filename: processed.thumbnail.filename,
               mimeType: 'image/webp',
               buffer: processed.thumbnail.buffer,
+              preferMultipart,
             }),
             this.ctx.gdrive.drive.uploadBufferResumable({
               photographerId: asset.photographer_id,
@@ -183,6 +231,7 @@ export class ImageJobService {
               filename: processed.preview.filename,
               mimeType: 'image/webp',
               buffer: processed.preview.buffer,
+              preferMultipart,
             }),
             this.ctx.gdrive.drive.uploadBufferResumable({
               photographerId: asset.photographer_id,
@@ -190,6 +239,7 @@ export class ImageJobService {
               filename: processed.largePreview.filename,
               mimeType: 'image/webp',
               buffer: processed.largePreview.buffer,
+              preferMultipart,
             }),
           ]);
           thumbId = tId;
@@ -209,36 +259,7 @@ export class ImageJobService {
       }
 
       const now = new Date().toISOString();
-      await this.ctx.db.run(
-        `UPDATE photo_assets
-         SET width = COALESCE(width, $1),
-             height = COALESCE(height, $2),
-             thumbnail_file_id = COALESCE($3, thumbnail_file_id),
-             preview_file_id = COALESCE($4, preview_file_id),
-             large_preview_file_id = COALESCE($5, large_preview_file_id),
-             thumbnail_size = $6,
-             preview_size = $7,
-             large_preview_size = $8,
-             processing_error = NULL,
-             last_error = NULL,
-             status = 'ready',
-             updated_at = $9
-         WHERE id = $10`,
-        [
-          processed.originalWidth,
-          processed.originalHeight,
-          thumbId,
-          prevId,
-          largeId,
-          processed.thumbnail.sizeBytes,
-          processed.preview.sizeBytes,
-          processed.largePreview.sizeBytes,
-          now,
-          asset.id,
-        ],
-      );
-
-      await this.markSucceeded(job.id, {
+      const resultJson = JSON.stringify({
         width: processed.originalWidth,
         height: processed.originalHeight,
         thumbnail_size: processed.thumbnail.sizeBytes,
@@ -247,6 +268,44 @@ export class ImageJobService {
         thumbnail_file_id: thumbId,
         preview_file_id: prevId,
         large_preview_file_id: largeId,
+      });
+
+      await this.ctx.db.transaction(async (tx) => {
+        await tx.run(
+          `UPDATE photo_assets
+           SET width = COALESCE(width, $1),
+               height = COALESCE(height, $2),
+               thumbnail_file_id = COALESCE($3, thumbnail_file_id),
+               preview_file_id = COALESCE($4, preview_file_id),
+               large_preview_file_id = COALESCE($5, large_preview_file_id),
+               thumbnail_size = $6,
+               preview_size = $7,
+               large_preview_size = $8,
+               processing_error = NULL,
+               last_error = NULL,
+               status = 'ready',
+               updated_at = $9
+           WHERE id = $10`,
+          [
+            processed.originalWidth,
+            processed.originalHeight,
+            thumbId,
+            prevId,
+            largeId,
+            processed.thumbnail.sizeBytes,
+            processed.preview.sizeBytes,
+            processed.largePreview.sizeBytes,
+            now,
+            asset.id,
+          ],
+        );
+        await tx.run(
+          `UPDATE processing_jobs
+           SET status = 'succeeded', locked_at = NULL, locked_by = NULL, last_error = NULL,
+               result_json = $1, updated_at = $2
+           WHERE id = $3`,
+          [resultJson, now, job.id],
+        );
       });
 
       return { ok: true, photoId: asset.id };
@@ -286,40 +345,96 @@ export class ImageJobService {
   async processPendingBatch(
     limit = 4,
     concurrency = 2,
-  ): Promise<{ processed: number; succeeded: number; failed: number; skipped: number; remaining: number }> {
+    eventId?: string,
+  ): Promise<{
+    processed: number;
+    succeeded: number;
+    failed: number;
+    skipped: number;
+    remaining: number;
+    ready_ids: string[];
+    failed_ids: string[];
+  }> {
     await this.recoverStaleJobs();
+    const now = new Date().toISOString();
+    const candidates = eventId
+      ? await this.ctx.db.query<ClaimedJobRow>(
+          `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
+           FROM processing_jobs
+           WHERE job_type = 'generate_preview' AND event_id = $1 AND status = 'queued' AND run_after <= $2
+           ORDER BY created_at ASC LIMIT $3`,
+          [eventId, now, limit],
+        )
+      : await this.ctx.db.query<ClaimedJobRow>(
+          `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
+           FROM processing_jobs
+           WHERE job_type = 'generate_preview' AND status = 'queued' AND run_after <= $1
+           ORDER BY created_at ASC LIMIT $2`,
+          [now, limit],
+        );
+
     const claimed: ClaimedJobRow[] = [];
-    for (let i = 0; i < limit; i++) {
-      const next = await this.claimNextJob();
-      if (!next) break;
-      claimed.push(next);
+    if (candidates.length > 0) {
+      const ids = candidates.map((c) => c.id);
+      const updatePlaceholders = ids.map((_, idx) => `$${idx + 3}`).join(', ');
+      await this.ctx.db.run(
+        `UPDATE processing_jobs
+         SET status = 'running', locked_at = $1, locked_by = $2, attempts = attempts + 1, updated_at = $1
+         WHERE id IN (${updatePlaceholders}) AND status = 'queued'`,
+        [now, this.workerId, ...ids],
+      );
+      const selectPlaceholders = ids.map((_, idx) => `$${idx + 2}`).join(', ');
+      const locked = await this.ctx.db.query<ClaimedJobRow>(
+        `SELECT id, event_id, photo_asset_id, photographer_id, attempts, max_attempts
+         FROM processing_jobs
+         WHERE id IN (${selectPlaceholders}) AND status = 'running' AND locked_by = $1`,
+        [this.workerId, ...ids],
+      );
+      claimed.push(...locked);
     }
 
     let succeeded = 0;
     let failed = 0;
     let skipped = 0;
+    const readyIds: string[] = [];
+    const failedIds: string[] = [];
+    const folderCache = new Map<string, EventFoldersRow | null>();
     const queue = [...claimed];
     const workers = Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, async () => {
       while (queue.length > 0) {
         const job = queue.shift();
         if (!job) break;
-        const res = await this.processJob(job);
-        if (res.skipped) skipped += 1;
-        else if (res.ok) succeeded += 1;
-        else failed += 1;
+        const res = await this.processJob(job, folderCache);
+        if (res.skipped) {
+          skipped += 1;
+          if (res.photoId) readyIds.push(res.photoId);
+        } else if (res.ok) {
+          succeeded += 1;
+          if (res.photoId) readyIds.push(res.photoId);
+        } else {
+          failed += 1;
+          if (res.photoId) failedIds.push(res.photoId);
+        }
       }
     });
     await Promise.all(workers);
 
-    const remRow = await this.ctx.db.get<{ cnt: number }>(
-      `SELECT COUNT(*) AS cnt FROM processing_jobs WHERE job_type = 'generate_preview' AND status = 'queued'`,
-    );
+    const remRow = eventId
+      ? await this.ctx.db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM processing_jobs WHERE job_type = 'generate_preview' AND event_id = $1 AND status = 'queued'`,
+          [eventId],
+        )
+      : await this.ctx.db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM processing_jobs WHERE job_type = 'generate_preview' AND status = 'queued'`,
+        );
     return {
       processed: claimed.length,
       succeeded,
       failed,
       skipped,
       remaining: Number(remRow?.cnt ?? 0),
+      ready_ids: readyIds,
+      failed_ids: failedIds,
     };
   }
 }

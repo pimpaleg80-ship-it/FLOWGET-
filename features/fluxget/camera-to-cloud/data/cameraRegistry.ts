@@ -118,7 +118,7 @@ export const CAMERA_REGISTRY: CameraModelSpec[] = [
     firmwareRequirement: null,
     supportedFormats: ['JPEG', 'HEIF', 'CR3'],
     compatibilityStatus: 'listed',
-    knownLimitations: ['CR3 RAW originals are preserved in Drive; Sharp previews require JPEG/HEIF.'],
+    knownLimitations: ['CR3 RAW originals are preserved in Drive; instant gallery previews require JPEG or HEIF.'],
     setupSteps: canonSteps('EOS R3'),
   },
   {
@@ -144,7 +144,7 @@ export const CAMERA_REGISTRY: CameraModelSpec[] = [
     firmwareRequirement: null,
     supportedFormats: ['JPEG', 'HEIF', 'CR3'],
     compatibilityStatus: 'listed',
-    knownLimitations: ['CR3 RAW originals are preserved in Drive; Sharp previews require JPEG/HEIF.'],
+    knownLimitations: ['CR3 RAW originals are preserved in Drive; instant gallery previews require JPEG or HEIF.'],
     setupSteps: canonSteps('EOS R5 Mark II'),
   },
   {

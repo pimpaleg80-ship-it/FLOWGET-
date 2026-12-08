@@ -12,6 +12,7 @@ import { UploadService } from '../services/google/upload.service.ts';
 import { QrService } from '../services/qr/qr.service.ts';
 import { randomToken, signJwt } from '../services/security/token-hash.service.ts';
 import { resolveGalleryBaseUrl } from './qr.ts';
+import { sanitizeUserErrorMessage, validationErrorResponse } from './http-errors.ts';
 
 const createEventSchema = z.object({
   name: z.string().min(1).max(160),
@@ -87,7 +88,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
 
     const parsed = createEventSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     try {
@@ -126,7 +127,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = updateEventSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await albums.updateAlbum(
       actor.photographerId,
@@ -228,7 +229,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
         data: {
           mode: 'local',
           connected: true,
-          message: 'STORAGE_MODE=local active; Google Drive OAuth activates when GOOGLE_CLIENT_ID is set',
+          message: 'Google Drive connection is currently unavailable.',
         },
       });
     }
@@ -244,12 +245,12 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
 
   app.get('/drive/oauth/callback', async (c) => {
     if (!appCtx.gdrive) {
-      return c.json({ ok: false, error: { code: 'LOCAL_STORAGE_MODE', message: 'Google Drive mode is disabled' } }, 400);
+      return c.json({ ok: false, error: { code: 'LOCAL_STORAGE_MODE', message: 'Google Drive connection is unavailable on this workspace.' } }, 400);
     }
     const code = c.req.query('code');
     const state = c.req.query('state');
     if (!code || !state) {
-      return c.json({ ok: false, error: { code: 'INVALID_CALLBACK', message: 'Missing code or state' } }, 400);
+      return c.json({ ok: false, error: { code: 'INVALID_CALLBACK', message: 'Could not complete Google Drive connection. Please try again.' } }, 400);
     }
 
     try {
@@ -293,7 +294,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = createUploadSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const init = await uploads.initSession({
@@ -417,7 +418,8 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
     try {
       await media.deleteMediaItems(actor.photographerId, eventId, [photoId], mode);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete photo deletion';
+      console.error('[photographer] photo deletion failed:', err);
+      const msg = sanitizeUserErrorMessage(err, 'Unable to delete photo. Please try again.');
       return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }
     await writeAuditLog(appCtx, {
@@ -440,7 +442,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = qrSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const eventId = c.req.param('eventId') ?? '';
@@ -501,7 +503,7 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
 
     const parsed = faceSearchConfigSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const eventId = c.req.param('eventId');

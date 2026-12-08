@@ -12,6 +12,7 @@ import { indexEventUnindexedPhotos } from '../services/face/face-index.service.t
 import { MediaService } from '../services/google/media.service.ts';
 import { GUEST_COOKIE_NAME, isHttpsRequest } from '../services/security/encryption.service.ts';
 import { hashSecret, sha256Hex, verifySecret } from '../services/security/token-hash.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const validateQrSchema = z.object({
   token: z.string().min(10),
@@ -44,7 +45,7 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
 
     const parsed = validateQrSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const row = await access.lookupShareToken(parsed.data.token);
@@ -96,7 +97,7 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
 
     const parsed = otpRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const row = await access.lookupShareToken(parsed.data.token);
@@ -130,7 +131,7 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
   app.post('/qr/otp/verify', async (c) => {
     const parsed = otpVerifySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const ch = await appCtx.db.get<{
@@ -293,7 +294,7 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
 
     const parsed = zipRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const res = await media.streamZipDownload(

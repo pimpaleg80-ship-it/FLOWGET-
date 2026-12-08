@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { previewPath, type AppContext } from '../src/context.ts';
+import { PlansService } from '../src/services/billing/plans.service.ts';
 
 describe('FLUXGET Two Photo Deletion Options', () => {
   let tmpDir: string;
@@ -116,22 +117,25 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     thumbDriveId?: string;
     previewDriveId?: string;
     filename?: string;
+    byteSize?: number;
   }) {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const sha = crypto.createHash('sha256').update(`${id}-${opts.storageObjectId}`).digest('hex');
+    const byteSize = opts.byteSize ?? 1024;
 
     await ctx.db.run(
       `INSERT INTO photo_assets (
         id, event_id, photographer_id, storage_provider, original_filename, mime_type, media_type,
         byte_size, sha256_hash, storage_object_id, thumbnail_file_id, preview_file_id,
         status, created_at, updated_at
-      ) VALUES ($1, $2, $3, 'gdrive', $4, 'image/jpeg', 'image', 1024, $5, $6, $7, $8, 'ready', $9, $9)`,
+      ) VALUES ($1, $2, $3, 'gdrive', $4, 'image/jpeg', 'image', $5, $6, $7, $8, $9, 'ready', $10, $10)`,
       [
         id,
         opts.eventId,
         ownerPhotographerId,
         opts.filename ?? 'photo.jpg',
+        byteSize,
         sha,
         opts.storageObjectId,
         opts.thumbDriveId ?? null,
@@ -150,6 +154,42 @@ describe('FLUXGET Two Photo Deletion Options', () => {
        VALUES ($1, 'generate_preview', $2, $3, $4, 'succeeded', $5, $5, $5)`,
       [crypto.randomUUID(), ownerPhotographerId, opts.eventId, id, now],
     );
+    await ctx.db.run(
+      `INSERT INTO upload_sessions (
+        id, event_id, photographer_id, photo_asset_id, client_upload_id, original_filename, mime_type,
+        media_type, expected_bytes, uploaded_bytes, sha256_hash, status, expires_at, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, 'image/jpeg', 'image', $7, $7, $8, 'completed', $9, $9, $9)`,
+      [
+        crypto.randomUUID(),
+        opts.eventId,
+        ownerPhotographerId,
+        id,
+        `client-${id}`,
+        opts.filename ?? 'photo.jpg',
+        byteSize,
+        sha,
+        now,
+      ],
+    );
+    let tokenRow = await ctx.db.get<{ id: string }>(
+      `SELECT id FROM event_access_tokens WHERE event_id = $1 LIMIT 1`,
+      [opts.eventId],
+    );
+    if (!tokenRow) {
+      const tokenId = crypto.randomUUID();
+      await ctx.db.run(
+        `INSERT INTO event_access_tokens (id, event_id, token_hash, token_prefix, created_at)
+         VALUES ($1, $2, $3, 'tok_', $4)`,
+        [tokenId, opts.eventId, crypto.randomUUID(), now],
+      );
+      tokenRow = { id: tokenId };
+    }
+    await ctx.db.run(
+      `INSERT INTO download_logs (
+        id, event_id, photo_asset_id, access_token_id, download_type, asset_count, bytes_served, ip_hash, created_at
+      ) VALUES ($1, $2, $3, $4, 'single', 1, $5, 'test-ip-hash', $6)`,
+      [crypto.randomUUID(), opts.eventId, id, tokenRow.id, byteSize, now],
+    );
 
     const thumbFile = previewPath(ctx.config, opts.eventId, id, 'thumb');
     const mediumFile = previewPath(ctx.config, opts.eventId, id, 'medium');
@@ -160,13 +200,24 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     return id;
   }
 
-  it('1. single-album photo: remove_from_album preserves Drive original and is idempotent; delete_permanently removes Drive original', async () => {
+  it('1. single-album photo: remove_from_album hard-deletes Supabase records while keeping ALL Drive files intact; delete_permanently removes Drive files and DB rows', async () => {
     deletedStorageIds.length = 0;
     const p1 = await seedPhoto({
       eventId: albumAId,
       storageObjectId: 'drive-orig-single-1',
       thumbDriveId: 'drive-thumb-single-1',
+      previewDriveId: 'drive-prev-single-1',
+      byteSize: 2048,
     });
+    await ctx.db.run(`UPDATE events SET cover_file_id = $1 WHERE id = $2`, [p1, albumAId]);
+
+    const albumBeforeRes = await app.request(`/api/albums/${albumAId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(albumBeforeRes.status, 200);
+    const albumBefore = (await albumBeforeRes.json()) as { data: { album: { photo_count: number; total_bytes: number } } };
+    assert.equal(albumBefore.data.album.photo_count, 1);
+    assert.equal(albumBefore.data.album.total_bytes, 2048);
 
     const removeRes = await app.request(`/api/albums/${albumAId}/media/batch-delete`, {
       method: 'POST',
@@ -174,20 +225,35 @@ describe('FLUXGET Two Photo Deletion Options', () => {
       body: JSON.stringify({ file_ids: [p1], mode: 'remove_from_album' }),
     });
     assert.equal(removeRes.status, 200);
+    // CRITICAL: remove_from_album must NOT delete originals OR Drive thumbnails/previews
+    assert.equal(deletedStorageIds.length, 0);
     assert.equal(deletedStorageIds.includes('drive-orig-single-1'), false);
-    assert.equal(deletedStorageIds.includes('drive-thumb-single-1'), true);
+    assert.equal(deletedStorageIds.includes('drive-thumb-single-1'), false);
+    assert.equal(deletedStorageIds.includes('drive-prev-single-1'), false);
     assert.equal(fs.existsSync(previewPath(ctx.config, albumAId, p1, 'thumb')), false);
     assert.equal(fs.existsSync(previewPath(ctx.config, albumAId, p1, 'medium')), false);
 
-    const row = await ctx.db.get<{ status: string; deleted_at: string | null }>(
-      `SELECT status, deleted_at FROM photo_assets WHERE id = $1`,
-      [p1],
-    );
-    assert.equal(row?.status, 'deleted');
-    assert.ok(row?.deleted_at);
+    const row = await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [p1]);
+    assert.equal(row, undefined);
 
     const faceLeft = await ctx.db.get(`SELECT id FROM face_index_records WHERE photo_asset_id = $1`, [p1]);
+    const jobsLeft = await ctx.db.get(`SELECT id FROM processing_jobs WHERE photo_asset_id = $1`, [p1]);
+    const sessionsLeft = await ctx.db.get(`SELECT id FROM upload_sessions WHERE photo_asset_id = $1`, [p1]);
+    const dlLeft = await ctx.db.get(`SELECT id FROM download_logs WHERE photo_asset_id = $1`, [p1]);
+    const evRow = await ctx.db.get<{ cover_file_id: string | null }>(`SELECT cover_file_id FROM events WHERE id = $1`, [albumAId]);
     assert.equal(faceLeft, undefined);
+    assert.equal(jobsLeft, undefined);
+    assert.equal(sessionsLeft, undefined);
+    assert.equal(dlLeft, undefined);
+    assert.equal(evRow?.cover_file_id, null);
+
+    const albumAfterRes = await app.request(`/api/albums/${albumAId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(albumAfterRes.status, 200);
+    const albumAfter = (await albumAfterRes.json()) as { data: { album: { photo_count: number; total_bytes: number } } };
+    assert.equal(albumAfter.data.album.photo_count, 0);
+    assert.equal(albumAfter.data.album.total_bytes, 0);
 
     // Idempotent repeat call
     const repeatRes = await app.request(`/api/albums/${albumAId}/media/batch-delete`, {
@@ -203,6 +269,7 @@ describe('FLUXGET Two Photo Deletion Options', () => {
       eventId: albumAId,
       storageObjectId: 'drive-orig-single-2',
       thumbDriveId: 'drive-thumb-single-2',
+      previewDriveId: 'drive-prev-single-2',
     });
     const permRes = await app.request(`/api/albums/${albumAId}/media/batch-delete`, {
       method: 'POST',
@@ -212,6 +279,10 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     assert.equal(permRes.status, 200);
     assert.equal(deletedStorageIds.includes('drive-orig-single-2'), true);
     assert.equal(deletedStorageIds.includes('drive-thumb-single-2'), true);
+    assert.equal(deletedStorageIds.includes('drive-prev-single-2'), true);
+    assert.equal(await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [p2]), undefined);
+    assert.equal(await ctx.db.get(`SELECT id FROM upload_sessions WHERE photo_asset_id = $1`, [p2]), undefined);
+    assert.equal(await ctx.db.get(`SELECT id FROM download_logs WHERE photo_asset_id = $1`, [p2]), undefined);
   });
 
   it('2. multi-album shared photo: remove_from_album keeps other album intact; delete_permanently removes from all albums', async () => {
@@ -250,10 +321,10 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     assert.equal(deletedStorageIds.includes(sharedStorage), true);
     assert.equal(deletedStorageIds.includes(sharedThumb), true);
 
-    const rowAAfter = await ctx.db.get<{ status: string }>(`SELECT status FROM photo_assets WHERE id = $1`, [inA2]);
-    const rowBAfter = await ctx.db.get<{ status: string }>(`SELECT status FROM photo_assets WHERE id = $1`, [inB]);
-    assert.equal(rowAAfter?.status, 'deleted');
-    assert.equal(rowBAfter?.status, 'deleted');
+    const rowAAfter = await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [inA2]);
+    const rowBAfter = await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [inB]);
+    assert.equal(rowAAfter, undefined);
+    assert.equal(rowBAfter, undefined);
   });
 
   it('3. failed Google Drive deletion returns error, records status, and allows safe retry', async () => {
@@ -285,13 +356,8 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     });
     assert.equal(retryRes.status, 200);
 
-    const finalRow = await ctx.db.get<{ status: string; deleted_at: string | null; deletion_error: string | null }>(
-      `SELECT status, deleted_at, deletion_error FROM photo_assets WHERE id = $1`,
-      [pFail],
-    );
-    assert.equal(finalRow?.status, 'deleted');
-    assert.ok(finalRow?.deleted_at);
-    assert.equal(finalRow?.deletion_error, null);
+    const finalRow = await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [pFail]);
+    assert.equal(finalRow, undefined);
   });
 
   it('4. failed related-data cleanup records error, avoids false success, and succeeds on retry', async () => {
@@ -330,12 +396,8 @@ describe('FLUXGET Two Photo Deletion Options', () => {
       });
       assert.equal(retryRes.status, 200);
 
-      const finalRow = await ctx.db.get<{ status: string; deleted_at: string | null }>(
-        `SELECT status, deleted_at FROM photo_assets WHERE id = $1`,
-        [pCleanup],
-      );
-      assert.equal(finalRow?.status, 'deleted');
-      assert.ok(finalRow?.deleted_at);
+      const finalRow = await ctx.db.get(`SELECT id FROM photo_assets WHERE id = $1`, [pCleanup]);
+      assert.equal(finalRow, undefined);
     } finally {
       ctx.db.run = origRun;
     }
@@ -372,5 +434,59 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     );
     assert.equal(row?.status, 'ready');
     assert.equal(row?.deleted_at, null);
+
+    // Cleanup pProtected so test 6 starts with clean counts
+    const cleanProtected = await app.request(`/api/albums/${albumAId}/media/${pProtected}?mode=remove_from_album`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(cleanProtected.status, 200);
+  });
+
+  it('6. batch delete removes multiple photos cleanly, updates billing usage stats, and leaves zero orphans', async () => {
+    deletedStorageIds.length = 0;
+    const pB1 = await seedPhoto({
+      eventId: albumBId,
+      storageObjectId: 'drive-batch-1',
+      thumbDriveId: 'drive-batch-thumb-1',
+      byteSize: 4096,
+    });
+    const pB2 = await seedPhoto({
+      eventId: albumBId,
+      storageObjectId: 'drive-batch-2',
+      thumbDriveId: 'drive-batch-thumb-2',
+      byteSize: 8192,
+    });
+
+    const plans = new PlansService(ctx);
+    const usageBefore = await plans.getUsageStats(ownerPhotographerId);
+    assert.equal(usageBefore.media_count, 2);
+    assert.equal(usageBefore.storage_bytes, 12288);
+
+    const batchRes = await app.request(`/api/albums/${albumBId}/media/batch-delete`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ file_ids: [pB1, pB2], mode: 'remove_from_album' }),
+    });
+    assert.equal(batchRes.status, 200);
+    const batchBody = (await batchRes.json()) as { data: { deleted_count: number; mode: string } };
+    assert.equal(batchBody.data.deleted_count, 2);
+    assert.equal(batchBody.data.mode, 'remove_from_album');
+    assert.equal(deletedStorageIds.length, 0);
+
+    const remainingAssets = await ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM photo_assets`);
+    const remainingFaces = await ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM face_index_records`);
+    const remainingJobs = await ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM processing_jobs`);
+    const remainingDownloads = await ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM download_logs`);
+    const remainingUploads = await ctx.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM upload_sessions`);
+    assert.equal(Number(remainingAssets?.cnt ?? -1), 0);
+    assert.equal(Number(remainingFaces?.cnt ?? -1), 0);
+    assert.equal(Number(remainingJobs?.cnt ?? -1), 0);
+    assert.equal(Number(remainingDownloads?.cnt ?? -1), 0);
+    assert.equal(Number(remainingUploads?.cnt ?? -1), 0);
+
+    const usageAfter = await plans.getUsageStats(ownerPhotographerId);
+    assert.equal(usageAfter.media_count, 0);
+    assert.equal(usageAfter.storage_bytes, 0);
   });
 });

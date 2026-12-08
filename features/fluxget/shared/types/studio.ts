@@ -168,6 +168,13 @@ export interface PaginatedMediaResponse {
   has_more: boolean;
 }
 
+export const MAX_UPLOAD_FILES_PER_BATCH = 200;
+
+export function getUploadBatchLimitError(count: number): string | null {
+  if (count <= MAX_UPLOAD_FILES_PER_BATCH) return null;
+  return `Maximum ${MAX_UPLOAD_FILES_PER_BATCH} photos allowed per upload (${count} selected). Please upload up to ${MAX_UPLOAD_FILES_PER_BATCH} at a time.`;
+}
+
 export interface UploadProgressItem {
   id: string;
   albumId: string;
@@ -176,7 +183,9 @@ export interface UploadProgressItem {
   totalBytes: number;
   uploadedBytes: number;
   progress: number;
-  status: 'queued' | 'uploading' | 'done' | 'duplicate' | 'cancelled' | 'error';
+  status: 'queued' | 'uploading' | 'processing' | 'paused' | 'done' | 'duplicate' | 'cancelled' | 'error';
+  photoAssetId?: string;
+  sessionId?: string;
   error?: string;
   file?: File;
 }

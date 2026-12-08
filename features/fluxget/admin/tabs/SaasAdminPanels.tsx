@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Download, RefreshCw, Search, ShieldCheck, 
 import { sizeOf } from '../../shared/utils/format.ts';
 import { broadcastSubscriptionSync } from '../../studio/services/billingService.ts';
 import { saasAdminApi, type AdminSectionId } from '../services/saasAdminApi.ts';
+import { AlbumExpiryTab } from './AlbumExpiryTab.tsx';
 
 function inrFromPaise(paise: unknown): string {
   return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -84,6 +85,7 @@ export function SaasAdminPanels({
   });
 
   const fetchSection = useCallback(async (): Promise<Record<string, unknown>> => {
+    if (section === 'album-expiry') return {};
     if (section === 'overview') return saasAdminApi.getOverview();
     if (section === 'revenue') return saasAdminApi.getRevenue();
     if (section === 'payments') {
@@ -137,6 +139,10 @@ export function SaasAdminPanels({
   );
 
   const load = useCallback(async () => {
+    if (section === 'album-expiry') {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -146,7 +152,7 @@ export function SaasAdminPanels({
     } finally {
       setLoading(false);
     }
-  }, [applySectionData, fetchSection]);
+  }, [applySectionData, fetchSection, section]);
 
   useEffect(() => {
     let active = true;
@@ -166,7 +172,11 @@ export function SaasAdminPanels({
     return () => {
       active = false;
     };
-  }, [applySectionData, fetchSection]);
+  }, [applySectionData, fetchSection, section]);
+
+  if (section === 'album-expiry') {
+    return <AlbumExpiryTab onToast={onToast} />;
+  }
 
   if (loading && !data) {
     return <div className="fx-pane p-8 text-center text-[13.5px]">Loading…</div>;
@@ -1201,7 +1211,7 @@ export function SaasAdminPanels({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[16px] font-bold">Manual Invoice Generator (with QR)</h2>
-            <span className="fx-m text-[11.5px]">Stored securely in PostgreSQL `invoices` table</span>
+            <span className="fx-m text-[11.5px]">Saved directly to billing records</span>
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
             <select
@@ -1305,7 +1315,7 @@ export function SaasAdminPanels({
                             .deleteInvoice(invId)
                             .then(() => {
                               setConfirmDeleteInvId(null);
-                              onToast(`Deleted invoice ${invNum} from database`);
+                              onToast(`Deleted invoice ${invNum}`);
                               void load();
                             })
                             .catch((err) => onToast(err instanceof Error ? err.message : 'Could not delete invoice'))

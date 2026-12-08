@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 import type { StudioSession } from '../../shared/types/studio.ts';
 
 const STUDIO_UI_SESSION_KEY = 'fg-studio-session';
@@ -154,7 +155,7 @@ export function useStudioAuth() {
         });
         const json = (await res.json()) as AuthResponsePayload;
         if (!res.ok || !json.ok || !json.data?.profile) {
-          return { ok: false, error: json.error?.message ?? 'Invalid email or password' };
+          return { ok: false, error: toFriendlyErrorMessage(json.error?.message, 'Invalid email or password.') };
         }
         return applyAuthenticated(json);
       } catch {
@@ -178,7 +179,7 @@ export function useStudioAuth() {
         });
         const json = (await res.json()) as AuthResponsePayload;
         if (!res.ok || !json.ok) {
-          return { ok: false, error: json.error?.message ?? 'Sign up failed' };
+          return { ok: false, error: toFriendlyErrorMessage(json.error?.message, 'Could not create your account. Please try again.') };
         }
         if (json.data?.confirmation_required || !json.data?.access_token) {
           return { ok: true, confirmationRequired: true };
@@ -207,7 +208,7 @@ export function useStudioAuth() {
       });
       const json = (await res.json()) as { ok?: boolean; error?: { message?: string } };
       if (!res.ok || !json.ok) {
-        return { ok: false, error: json.error?.message ?? 'Failed to request password reset' };
+        return { ok: false, error: toFriendlyErrorMessage(json.error?.message, 'Could not send reset email. Please try again.') };
       }
       return { ok: true };
     } catch {

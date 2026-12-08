@@ -1,15 +1,26 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { Film, FolderUp, Image as ImageIcon, MessageCircle, RotateCcw, Upload, X } from 'lucide-react';
-import type { UploadProgressItem } from '../../shared/types/studio.ts';
+import { Film, FolderUp, Image as ImageIcon, Loader2, MessageCircle, Pause, Play, RotateCcw, Upload, X } from 'lucide-react';
+import {
+  getUploadBatchLimitError,
+  MAX_UPLOAD_FILES_PER_BATCH,
+  type UploadProgressItem,
+} from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
 
 interface EventUploadDropzoneProps {
   eventId: string;
   queue: UploadProgressItem[];
+  concurrency?: 2 | 3;
+  isPaused?: boolean;
+  speedMBps?: number;
   trialInfo?: { used: number; limit: number; whatsappUrl: string } | null;
   onUploadFiles: (eventId: string, files: File[]) => void;
   onCancelUpload: (id: string) => void;
   onRetryUpload: (item: UploadProgressItem) => void;
+  onRetryAllFailed?: () => void;
+  onPauseBatch?: () => void;
+  onResumeBatch?: () => void;
+  onConcurrencyChange?: (next: 2 | 3) => void;
   onClearFinished: () => void;
 }
 
@@ -18,24 +29,49 @@ const ACCEPTED_TYPES = 'image/jpeg,image/png,image/webp,image/heic,image/heif,im
 export function EventUploadDropzone({
   eventId,
   queue,
+  concurrency = 2,
+  isPaused = false,
+  speedMBps = 0,
   trialInfo = null,
   onUploadFiles,
   onCancelUpload,
   onRetryUpload,
+  onRetryAllFailed,
+  onPauseBatch,
+  onResumeBatch,
+  onConcurrencyChange,
   onClearFinished,
 }: EventUploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [batchError, setBatchError] = useState<{ eventId: string; msg: string } | null>(null);
   const trialLimitReached = Boolean(trialInfo && trialInfo.used >= trialInfo.limit);
+  const visibleBatchError = batchError?.eventId === eventId ? batchError.msg : null;
 
   const albumQueue = queue.filter((q) => q.albumId === eventId);
   const totalBytes = albumQueue.reduce((s, q) => s + q.totalBytes, 0);
-  const uploadedBytes = albumQueue.reduce((s, q) => s + (q.status === 'done' ? q.totalBytes : q.uploadedBytes), 0);
+  const uploadedBytes = albumQueue.reduce(
+    (s, q) => s + (q.status === 'done' || q.status === 'processing' || q.status === 'duplicate' ? q.totalBytes : q.uploadedBytes),
+    0,
+  );
   const overallPct = totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 0;
-  const activeCount = albumQueue.filter((q) => q.status === 'uploading' || q.status === 'queued').length;
+  const uploadingCount = albumQueue.filter((q) => q.status === 'uploading').length;
+  const queuedCount = albumQueue.filter((q) => q.status === 'queued').length;
+  const pausedCount = albumQueue.filter((q) => q.status === 'paused').length;
+  const processingCount = albumQueue.filter((q) => q.status === 'processing').length;
+  const doneCount = albumQueue.filter((q) => q.status === 'done' || q.status === 'duplicate').length;
+  const failedCount = albumQueue.filter((q) => q.status === 'error').length;
+  const remainingCount = uploadingCount + queuedCount + pausedCount;
+  const isBusy = remainingCount > 0 || processingCount > 0;
 
   const handleFiles = (list: FileList | null) => {
     if (!list?.length) return;
+    const err = getUploadBatchLimitError(list.length);
+    if (err) {
+      setBatchError({ eventId, msg: err });
+      return;
+    }
+    setBatchError(null);
     onUploadFiles(eventId, Array.from(list));
   };
 
@@ -53,13 +89,13 @@ export function EventUploadDropzone({
             Upload Photos &amp; Videos
           </h3>
           <p className="mt-0.5 mb-0 text-[13.5px]" style={{ color: 'var(--muted)' }}>
-            Destination: <code>FLUXGET/Albums/…</code> · Automatic SHA-256 duplicate protection
+            Destination: <code>FLUXGET/Albums/…</code> · Automatic duplicate protection
           </p>
         </div>
         <span className="text-[12px]" style={{ color: 'var(--muted)' }}>
           {trialInfo
             ? `Trial: ${trialInfo.used}/${trialInfo.limit} images used`
-            : 'Images up to 100 MB · Videos up to 500 MB'}
+            : `Max ${MAX_UPLOAD_FILES_PER_BATCH} photos per upload · Images up to 100 MB · Videos up to 500 MB`}
         </span>
       </div>
 
@@ -132,20 +168,85 @@ export function EventUploadDropzone({
         </div>
       )}
 
+      {visibleBatchError && (
+        <p role="alert" className="m-0 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] font-medium text-rose-700">
+          {visibleBatchError}
+        </p>
+      )}
+
       {albumQueue.length > 0 && (
-        <div className="grid gap-2.5">
+        <div className="grid gap-3 rounded-2xl border p-3.5" style={{ borderColor: 'var(--line)', background: '#fffafc' }}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <span className="font-semibold" style={{ color: 'var(--maroon)' }}>
-              {activeCount > 0
-                ? `Uploading ${activeCount} file${activeCount > 1 ? 's' : ''} (${overallPct}% overall)`
-                : `Upload batch complete (${albumQueue.length} files)`}
-            </span>
-            {activeCount === 0 && (
-              <button type="button" className="fg-btn !px-2.5 !py-1 !text-[11px]" onClick={onClearFinished}>
-                Clear log
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold" style={{ color: 'var(--maroon)' }}>
+                {isPaused
+                  ? `Paused · ${doneCount}/${albumQueue.length} completed (${overallPct}%)`
+                  : remainingCount > 0
+                    ? `Uploading ${uploadingCount} active · ${remainingCount} remaining (${overallPct}%)`
+                    : processingCount > 0
+                      ? `Generating thumbnails & previews for ${processingCount} photo${processingCount > 1 ? 's' : ''}…`
+                      : `Completed ${doneCount}/${albumQueue.length} photos`}
+              </span>
+              {speedMBps > 0 && remainingCount > 0 && !isPaused && (
+                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold" style={{ border: '1px solid var(--line)', color: 'var(--maroon)' }}>
+                  {speedMBps.toFixed(1)} MB/s
+                </span>
+              )}
+              {processingCount > 0 && remainingCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                  {processingCount} generating previews
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onConcurrencyChange && (
+                <div className="inline-flex items-center rounded-lg bg-white p-0.5 text-[11px]" style={{ border: '1px solid var(--line)' }} title="Simultaneous uploads">
+                  <button
+                    type="button"
+                    className={`rounded-md px-2 py-0.5 font-medium ${concurrency === 2 ? 'text-white' : 'text-neutral-600'}`}
+                    style={concurrency === 2 ? { background: 'var(--maroon)' } : undefined}
+                    onClick={() => onConcurrencyChange(2)}
+                  >
+                    2x
+                  </button>
+                  <button
+                    type="button"
+                    className={`rounded-md px-2 py-0.5 font-medium ${concurrency === 3 ? 'text-white' : 'text-neutral-600'}`}
+                    style={concurrency === 3 ? { background: 'var(--maroon)' } : undefined}
+                    onClick={() => onConcurrencyChange(3)}
+                  >
+                    3x
+                  </button>
+                </div>
+              )}
+              {remainingCount > 0 && !isPaused && onPauseBatch && (
+                <button type="button" className="fg-btn inline-flex items-center gap-1 !px-2.5 !py-1 !text-[11px]" onClick={onPauseBatch}>
+                  <Pause size={11} aria-hidden="true" />
+                  Pause
+                </button>
+              )}
+              {pausedCount > 0 && isPaused && onResumeBatch && (
+                <button type="button" className="fg-btn pri inline-flex items-center gap-1 !px-2.5 !py-1 !text-[11px]" onClick={onResumeBatch}>
+                  <Play size={11} aria-hidden="true" />
+                  Resume
+                </button>
+              )}
+              {failedCount > 0 && onRetryAllFailed && (
+                <button type="button" className="fg-btn inline-flex items-center gap-1 !px-2.5 !py-1 !text-[11px] text-rose-700" onClick={onRetryAllFailed}>
+                  <RotateCcw size={11} aria-hidden="true" />
+                  Retry {failedCount} failed
+                </button>
+              )}
+              {!isBusy && (
+                <button type="button" className="fg-btn !px-2.5 !py-1 !text-[11px]" onClick={onClearFinished}>
+                  Clear log
+                </button>
+              )}
+            </div>
           </div>
+
           <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--line)' }}>
             <div
               className="h-full transition-all duration-200"
@@ -153,7 +254,7 @@ export function EventUploadDropzone({
             />
           </div>
 
-          <ul className="m-0 grid max-h-48 list-none gap-2 overflow-y-auto p-0">
+          <ul className="m-0 grid max-h-56 list-none gap-2 overflow-y-auto p-0">
             {albumQueue.map((item) => {
               const isVid = item.mimeType.startsWith('video/');
               return (
@@ -172,26 +273,42 @@ export function EventUploadDropzone({
                     </span>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span
+                        className="inline-flex items-center gap-1"
                         style={{
                           color:
                             item.status === 'error'
                               ? '#be123c'
-                              : item.status === 'cancelled'
-                                ? '#6f4a56'
-                                : 'var(--maroon)',
+                              : item.status === 'processing'
+                                ? '#b45309'
+                                : item.status === 'paused' || item.status === 'cancelled'
+                                  ? '#6f4a56'
+                                  : item.status === 'done'
+                                    ? '#15803d'
+                                    : 'var(--maroon)',
                         }}
                       >
-                        {item.status === 'duplicate'
-                          ? 'Duplicate skipped'
-                          : item.status === 'cancelled'
-                            ? 'Cancelled'
-                            : item.status === 'error'
-                              ? item.error ?? 'Failed'
-                              : item.status === 'done'
-                                ? 'In Drive'
-                                : `${item.progress}%`}
+                        {item.status === 'duplicate' ? (
+                          'Duplicate skipped'
+                        ) : item.status === 'paused' ? (
+                          `Paused (${item.progress}%)`
+                        ) : item.status === 'cancelled' ? (
+                          'Cancelled'
+                        ) : item.status === 'error' ? (
+                          item.error ?? 'Failed'
+                        ) : item.status === 'processing' ? (
+                          <>
+                            <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                            Processing previews…
+                          </>
+                        ) : item.status === 'done' ? (
+                          'Ready in Drive'
+                        ) : item.status === 'queued' ? (
+                          'Queued'
+                        ) : (
+                          `${item.progress}%`
+                        )}
                       </span>
-                      {(item.status === 'uploading' || item.status === 'queued') && (
+                      {(item.status === 'uploading' || item.status === 'queued' || item.status === 'paused') && (
                         <button
                           type="button"
                           aria-label={`Cancel ${item.filename}`}
@@ -218,7 +335,14 @@ export function EventUploadDropzone({
                       className="h-full transition-all"
                       style={{
                         width: `${item.progress}%`,
-                        background: item.status === 'error' ? '#e11d48' : 'var(--maroon)',
+                        background:
+                          item.status === 'error'
+                            ? '#e11d48'
+                            : item.status === 'processing'
+                              ? '#d97706'
+                              : item.status === 'done'
+                                ? '#16a34a'
+                                : 'var(--maroon)',
                       }}
                     />
                   </div>

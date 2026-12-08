@@ -128,7 +128,7 @@ export async function createApp(
     c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
     c.header(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' https://va.vercel-scripts.com https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://drive.google.com https://*.supabase.co https://*.supabase.in; media-src 'self' blob: https://*.googleusercontent.com https://drive.google.com; connect-src 'self' https://*.supabase.co https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://va.vercel-scripts.com https://vitals.vercel-insights.com http://127.0.0.1:47821 http://localhost:47821; frame-src 'self' https://accounts.google.com https://docs.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com",
+      "default-src 'self'; script-src 'self' https://va.vercel-scripts.com https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://drive.google.com https://*.supabase.co https://*.supabase.in; media-src 'self' blob: https://*.googleusercontent.com https://drive.google.com; connect-src 'self' https://*.supabase.co https://www.googleapis.com https://upload.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://va.vercel-scripts.com https://vitals.vercel-insights.com http://127.0.0.1:47821 http://localhost:47821; frame-src 'self' https://accounts.google.com https://docs.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com",
     );
     if (config.nodeEnv === 'production') {
       c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
@@ -152,14 +152,24 @@ export async function createApp(
   });
 
   app.onError((err, c) => {
-    console.error('[HTTP ERROR]', err);
-    const message = config.nodeEnv === 'production' ? 'Internal server error' : err.message;
+    console.error('[HTTP ERROR]', {
+      path: c.req.path,
+      method: c.req.method,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    const message =
+      config.nodeEnv === 'production'
+        ? 'Something went wrong. Please try again.'
+        : err.message;
     return c.json({ ok: false, error: { code: 'INTERNAL_ERROR', message } }, 500);
   });
 
   app.get('/health', async (c) => {
     const warm = c.req.query('warm') === '1' || c.req.query('warm') === 'true';
     const faceHealth = await ctx.face.health(warm);
+    if (ctx.config.nodeEnv === 'production') {
+      return c.json({ ok: true, status: 'healthy', face_ready: faceHealth.ok });
+    }
     return c.json({
       ok: true,
       mode: {

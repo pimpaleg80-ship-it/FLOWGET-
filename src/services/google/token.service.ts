@@ -48,7 +48,7 @@ export class GoogleTokenService {
     if (!this.config.googleClientId || !this.config.googleClientSecret) {
       throw new GoogleDriveApiError(
         'GOOGLE_OAUTH_NOT_CONFIGURED',
-        'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured on the server.',
+        'Google Drive connection is currently unavailable. Please contact support.',
         503,
       );
     }
@@ -81,10 +81,21 @@ export class GoogleTokenService {
           401,
         );
       }
-      throw new GoogleDriveApiError('TOKEN_REFRESH_FAILED', `Google token refresh failed (${res.status}).`, 502);
+      console.error('[google/token] refresh failed with status', res.status);
+      throw new GoogleDriveApiError(
+        'TOKEN_REFRESH_FAILED',
+        'Your Google Drive connection needs attention. Please reconnect your account.',
+        502,
+      );
     }
 
     const data = (await res.json()) as { access_token: string; expires_in?: number };
+    if (row.status !== 'connected') {
+      await this.db.run(
+        `UPDATE google_drive_connections SET status = 'connected', last_error = NULL, updated_at = $1 WHERE photographer_id = $2`,
+        [new Date().toISOString(), photographerId],
+      ).catch(() => null);
+    }
     this.setAccessToken(photographerId, data.access_token, data.expires_in ?? 3500);
     return data.access_token;
   }

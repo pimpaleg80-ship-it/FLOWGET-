@@ -101,7 +101,7 @@ export function PhotoDeleteDialog({
                 <div className="min-w-0 flex-1">
                   <div className="text-[14px] font-semibold">Remove from this album</div>
                   <p className="mt-1 mb-0 text-[12.5px] leading-relaxed" style={{ color: '#82777C' }}>
-                    Remove this photo from the current album. Your original photo will remain safely stored.
+                    Remove this photo from the current album gallery. Your files in Google Drive remain untouched.
                   </p>
                   <button
                     type="button"

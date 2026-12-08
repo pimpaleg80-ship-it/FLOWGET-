@@ -13,6 +13,7 @@ import {
   setHttpOnlyAuthCookies,
 } from '../services/security/encryption.service.ts';
 import { PlansService } from '../services/billing/plans.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -97,6 +98,9 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
   const app = new Hono();
 
   app.get('/config', (c) => {
+    if (appCtx.config.nodeEnv === 'production') {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
+    }
     // Public auth config only (publishable/anon key is safe for clients; secret/service_role is NEVER exposed).
     return c.json({
       ok: true,
@@ -138,7 +142,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
     const parsed = bootstrapAdminSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const created = await appCtx.auth.bootstrapAdmin(parsed.data.email, parsed.data.password, parsed.data.full_name);
@@ -162,7 +166,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
     const parsed = signupSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const email = parsed.data.email.toLowerCase();
@@ -231,7 +235,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
     const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const res = await appCtx.auth.loginWithPassword(parsed.data.email, parsed.data.password);
@@ -306,7 +310,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
   app.post('/refresh', async (c) => {
     if (!appCtx.auth.refreshSession) {
       return c.json(
-        { ok: false, error: { code: 'REFRESH_UNSUPPORTED', message: 'Refresh tokens require AUTH_MODE=supabase' } },
+        { ok: false, error: { code: 'REFRESH_UNSUPPORTED', message: 'Session refresh is unavailable.' } },
         400,
       );
     }
@@ -315,7 +319,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
     const cookieRefresh = readAuthCookie(c, REFRESH_COOKIE_NAME);
     const parsed = refreshSchema.safeParse(body?.refresh_token ? body : cookieRefresh ? { refresh_token: cookieRefresh } : null);
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const res = await appCtx.auth.refreshSession(parsed.data.refresh_token);
@@ -366,7 +370,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
     const parsed = forgotPasswordSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     let safeRedirectTo: string | undefined;

@@ -158,7 +158,7 @@ export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
             className="fg-btn flex items-center gap-1.5 !px-4 !py-3 !text-[14px]"
           >
             <RotateCcw size={13} aria-hidden="true" />
-            Replay Demo
+            Replay Preview
           </button>
           <span
             className="inline-flex items-center gap-2 rounded-full border px-5 py-3 text-[14px] font-bold"
@@ -216,7 +216,7 @@ export function CameraHeroDemo({ onSeeHowItWorks }: CameraHeroDemoProps) {
           >
             <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
             <Wifi size={12} aria-hidden="true" />
-            <span>Demo Preview · Camera</span>
+            <span>Live Preview · Camera</span>
           </div>
 
           <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>

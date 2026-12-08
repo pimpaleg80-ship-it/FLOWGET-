@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import { enqueueJob, previewPath, type AppContext } from '../context.ts';
 import { indexSinglePhotoFaces } from '../services/face/face-index.service.ts';
+import { MediaService } from '../services/google/media.service.ts';
 
 interface JobRow {
   id: string;
@@ -195,52 +196,34 @@ async function handleZipExport(appCtx: AppContext, job: JobRow): Promise<Record<
   return { zipPath, bytes: stat.size, count: rows.length };
 }
 
-async function deleteAssetArtifacts(appCtx: AppContext, asset: {
-  id: string;
-  event_id: string;
-  photographer_id: string;
-  storage_object_id: string;
-}): Promise<void> {
-  await appCtx.storage.deleteObject(asset.photographer_id, asset.storage_object_id);
-  await fsp.rm(previewPath(appCtx.config, asset.event_id, asset.id, 'thumb'), { force: true });
-  await fsp.rm(previewPath(appCtx.config, asset.event_id, asset.id, 'medium'), { force: true });
-  await appCtx.db.run(`DELETE FROM face_index_records WHERE photo_asset_id = $1`, [asset.id]);
-  const now = new Date().toISOString();
-  await appCtx.db.run(
-    `UPDATE photo_assets SET status = 'deleted', deleted_at = COALESCE(deleted_at, $1), deletion_error = NULL, updated_at = $1 WHERE id = $2`,
-    [now, asset.id],
-  );
-}
-
 async function handleDeleteAsset(appCtx: AppContext, job: JobRow): Promise<void> {
   if (!job.photo_asset_id) return;
-  const asset = await appCtx.db.get<{
-    id: string;
-    event_id: string;
-    photographer_id: string;
-    storage_object_id: string;
-  }>(
-    `SELECT id, event_id, photographer_id, storage_object_id FROM photo_assets WHERE id = $1`,
+  const asset = await appCtx.db.get<{ event_id: string; photographer_id: string }>(
+    `SELECT event_id, photographer_id FROM photo_assets WHERE id = $1`,
     [job.photo_asset_id],
   );
   if (!asset) return;
-  await deleteAssetArtifacts(appCtx, asset);
+  await new MediaService(appCtx).deleteMediaItems(
+    asset.photographer_id,
+    asset.event_id,
+    [job.photo_asset_id],
+    'delete_permanently',
+  );
 }
 
 async function handleDeleteEventCleanup(appCtx: AppContext, job: JobRow): Promise<void> {
   if (!job.event_id) return;
-  const assets = await appCtx.db.query<{
-    id: string;
-    event_id: string;
-    photographer_id: string;
-    storage_object_id: string;
-  }>(
-    `SELECT id, event_id, photographer_id, storage_object_id
-     FROM photo_assets WHERE event_id = $1 AND status != 'deleted'`,
+  const assets = await appCtx.db.query<{ id: string; photographer_id: string }>(
+    `SELECT id, photographer_id FROM photo_assets WHERE event_id = $1`,
     [job.event_id],
   );
-  for (const asset of assets) {
-    await deleteAssetArtifacts(appCtx, asset);
+  if (assets.length > 0) {
+    await new MediaService(appCtx).deleteMediaItems(
+      assets[0].photographer_id,
+      job.event_id,
+      assets.map((a) => a.id),
+      'delete_permanently',
+    );
   }
   await fsp.rm(path.join(appCtx.config.previewCacheDir, job.event_id), { recursive: true, force: true });
   await appCtx.db.run(`DELETE FROM face_index_records WHERE event_id = $1`, [job.event_id]);

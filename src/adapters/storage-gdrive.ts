@@ -71,6 +71,7 @@ export class GoogleDriveStorage implements StorageProvider {
       filename: input.filename,
       mimeType: input.mimeType,
       totalBytes: input.totalBytes,
+      origin: input.origin,
     });
   }
 

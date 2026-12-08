@@ -653,7 +653,7 @@ export class PlansService {
     }
   }
 
-  async assertCanUploadMedia(photographerId: string, incomingBytes: number): Promise<void> {
+  async assertCanUploadMedia(photographerId: string, incomingBytes: number, incomingCount = 1): Promise<void> {
     const current = await this.getCurrentSubscription(photographerId);
     if (!current) {
       if (this.ctx.config.nodeEnv === 'test') return;
@@ -672,7 +672,7 @@ export class PlansService {
     const usage = await this.getUsageStats(photographerId);
     const effectiveMediaLimit =
       sub.is_trial || plan.is_trial ? Math.min(plan.media_limit, TRIAL_MEDIA_LIMIT) : plan.media_limit;
-    if (usage.media_count >= effectiveMediaLimit) {
+    if (usage.media_count + Math.max(1, incomingCount) > effectiveMediaLimit) {
       throw new EntitlementError(
         'PLAN_MEDIA_LIMIT_REACHED',
         sub.is_trial || plan.is_trial

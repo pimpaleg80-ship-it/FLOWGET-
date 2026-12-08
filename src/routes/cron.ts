@@ -34,7 +34,8 @@ export function createCronRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: false, error: { code: check.code, message: check.message } }, check.status);
     }
 
-    const result = await new EventCleanupService(appCtx).runCleanupBatch(5);
+    // Enforce guest access expiry automatically; keep album deletion manual inside Admin Panel.
+    const result = await new EventCleanupService(appCtx).enforceExpiryAccessOnly();
     return c.json({ ok: true, data: result });
   });
 

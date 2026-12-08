@@ -1,6 +1,12 @@
+import os from 'node:os';
 import sharp from 'sharp';
 
 const DEFAULT_MAX_INPUT_PIXELS = 100_000_000; // 100 MP decompression-bomb guard
+const WEBP_EFFORT = 2;
+
+// Bound libvips cache and per-job thread pool so concurrent batch workers stay low-memory on serverless/VPS.
+sharp.cache({ memory: 32, files: 0, items: 16 });
+sharp.concurrency(Math.min(4, Math.max(1, Math.floor(os.cpus().length / 2) || 2)));
 
 export interface SharpVariantOutput {
   buffer: Buffer;
@@ -27,24 +33,23 @@ function deterministicBase(originalFilename: string, photoId: string): string {
   return `${stem || 'photo'}_${photoId.slice(0, 8)}`;
 }
 
-async function renderWebpVariant(
-  inputBuffer: Buffer,
-  maxDimension: number,
+async function encodeWebpFromRaw(
+  rawData: Buffer,
+  rawInfo: { width: number; height: number; channels: 1 | 2 | 3 | 4 },
+  maxDimension: number | null,
   quality: number,
   filename: string,
-  limitInputPixels: number,
 ): Promise<SharpVariantOutput> {
-  const { data, info } = await sharp(inputBuffer, { limitInputPixels, failOn: 'none' })
-    .rotate() // Respect EXIF orientation before resizing
-    .resize({
+  let pipeline = sharp(rawData, { raw: rawInfo });
+  if (maxDimension !== null && (rawInfo.width > maxDimension || rawInfo.height > maxDimension)) {
+    pipeline = pipeline.resize({
       width: maxDimension,
       height: maxDimension,
       fit: 'inside',
       withoutEnlargement: true,
-    })
-    .toColorspace('srgb')
-    .webp({ quality, effort: 4 })
-    .toBuffer({ resolveWithObject: true });
+    });
+  }
+  const { data, info } = await pipeline.webp({ quality, effort: WEBP_EFFORT }).toBuffer({ resolveWithObject: true });
 
   return {
     buffer: data,
@@ -61,13 +66,33 @@ export async function processImageWithSharp(
   originalFilename: string,
   maxInputPixels = DEFAULT_MAX_INPUT_PIXELS,
 ): Promise<SharpProcessedSet> {
-  const meta = await sharp(inputBuffer, { limitInputPixels: maxInputPixels, failOn: 'none' }).metadata();
+  const probe = sharp(inputBuffer, { limitInputPixels: maxInputPixels, failOn: 'none' });
+  const meta = await probe.metadata();
   const base = deterministicBase(originalFilename, photoId);
 
+  // Decode original image ONCE into oriented sRGB pixels capped at 2000px, then derive all 3 WebP variants from RAM.
+  const baseLarge = await sharp(inputBuffer, { limitInputPixels: maxInputPixels, failOn: 'none' })
+    .rotate()
+    .toColorspace('srgb')
+    .resize({
+      width: 2000,
+      height: 2000,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const rawInfo = {
+    width: baseLarge.info.width,
+    height: baseLarge.info.height,
+    channels: baseLarge.info.channels as 1 | 2 | 3 | 4,
+  };
+
   const [thumbnail, preview, largePreview] = await Promise.all([
-    renderWebpVariant(inputBuffer, 400, 78, `${base}_thumb_400.webp`, maxInputPixels),
-    renderWebpVariant(inputBuffer, 1200, 80, `${base}_preview_1200.webp`, maxInputPixels),
-    renderWebpVariant(inputBuffer, 2000, 84, `${base}_large_2000.webp`, maxInputPixels),
+    encodeWebpFromRaw(baseLarge.data, rawInfo, 400, 78, `${base}_thumb_400.webp`),
+    encodeWebpFromRaw(baseLarge.data, rawInfo, 1200, 80, `${base}_preview_1200.webp`),
+    encodeWebpFromRaw(baseLarge.data, rawInfo, null, 84, `${base}_large_2000.webp`),
   ]);
 
   const orientedWidth =

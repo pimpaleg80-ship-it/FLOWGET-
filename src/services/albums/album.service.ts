@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { AppContext } from '../../context.ts';
 import type { AlbumFolderStructure } from '../../ports/storage.ts';
 import { EntitlementError, getPlanAlbumRetentionDays, PlansService } from '../billing/plans.service.ts';
+import { GoogleDriveApiError } from '../google/drive-http.ts';
 import { QrService } from '../qr/qr.service.ts';
 import { computeEventExpiryAt } from './event-cleanup.service.ts';
 import {
@@ -23,9 +24,13 @@ export interface AlbumSummaryRow {
   access_mode: string;
   status: string;
   storage_folder_id: string | null;
+  drive_folder_id?: string | null;
   photos_folder_id: string | null;
   videos_folder_id: string | null;
   other_media_folder_id: string | null;
+  thumbnail_folder_id?: string | null;
+  preview_folder_id?: string | null;
+  large_preview_folder_id?: string | null;
   downloads_enabled: number | boolean;
   upload_enabled?: number | boolean;
   expires_at: string | null;
@@ -35,6 +40,9 @@ export interface AlbumSummaryRow {
   cleanup_status?: string | null;
   guest_design_json?: string | null;
   retention_days: number;
+  plan_id?: string | null;
+  plan_slug?: string | null;
+  plan_name?: string | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -68,6 +76,8 @@ export interface AlbumDto {
   drive_retention_action: 'keep' | 'trash';
   cleanup_status: string;
   retention_days: number;
+  plan_slug: string | null;
+  plan_name: string | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -118,6 +128,21 @@ export interface UpdateAlbumInput {
   status?: 'draft' | 'active' | 'published' | 'archived' | 'expired';
 }
 
+const albumFolderLocks = new Map<string, Promise<unknown>>();
+
+async function withAlbumFolderLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = albumFolderLocks.get(key);
+  const next = (prev ? prev.catch(() => null) : Promise.resolve()).then(fn);
+  albumFolderLocks.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (albumFolderLocks.get(key) === next) {
+      albumFolderLocks.delete(key);
+    }
+  }
+}
+
 export class AlbumService {
   private ctx: AppContext;
   private qr: QrService;
@@ -144,7 +169,7 @@ export class AlbumService {
         : null,
       access_mode: row.access_mode,
       status: row.status,
-      drive_folder_id: row.storage_folder_id ?? null,
+      drive_folder_id: row.drive_folder_id ?? row.storage_folder_id ?? null,
       downloads_enabled: row.downloads_enabled === undefined ? true : Boolean(row.downloads_enabled),
       upload_enabled: Boolean(row.upload_enabled),
       expires_at: row.expires_at ?? null,
@@ -152,7 +177,9 @@ export class AlbumService {
       event_expiry_at: row.event_expiry_at ?? null,
       drive_retention_action: row.drive_retention_action === 'trash' ? 'trash' : 'keep',
       cleanup_status: row.cleanup_status ?? 'none',
-      retention_days: Number(row.retention_days ?? 365),
+      retention_days: Number(row.retention_days ?? 15),
+      plan_slug: row.plan_slug ?? null,
+      plan_name: row.plan_name ?? null,
       published_at: row.published_at ?? null,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -193,11 +220,11 @@ export class AlbumService {
       return { folderId: await this.ctx.storage.ensureEventFolder(photographerId, albumId, name) };
     }
 
-    const conn = await this.ctx.db.get<{ status: string }>(
-      `SELECT status FROM google_drive_connections WHERE photographer_id = $1`,
+    const conn = await this.ctx.db.get<{ status: string; encrypted_refresh_token: string | null }>(
+      `SELECT status, encrypted_refresh_token FROM google_drive_connections WHERE photographer_id = $1`,
       [photographerId],
     );
-    if (conn?.status === 'connected') {
+    if (conn && conn.status !== 'disconnected' && conn.encrypted_refresh_token) {
       if (this.ctx.storage.ensureAlbumFolders) {
         return this.ctx.storage.ensureAlbumFolders(photographerId, albumId, name);
       }
@@ -235,18 +262,28 @@ export class AlbumService {
           ? 1
           : 0;
 
+    const plansSvc = new PlansService(this.ctx);
+    const currentSub = await plansSvc.getCurrentSubscription(photographerId);
+    const snapshotPlanId = currentSub?.plan?.id ?? null;
+    const snapshotPlanSlug = currentSub?.plan?.slug ?? null;
+    const snapshotPlanName = currentSub?.plan?.name ?? (currentSub ? 'Trial' : 'Standard');
+    const resolvedRetentionDays =
+      input.retention_days ?? (currentSub?.plan ? getPlanAlbumRetentionDays(currentSub.plan) : 15);
+
     const eventEndsAt = input.event_ends_at ?? null;
-    const eventExpiryAt = eventEndsAt ? computeEventExpiryAt(eventEndsAt) : null;
+    const eventExpiryAt = eventEndsAt
+      ? computeEventExpiryAt(eventEndsAt)
+      : (input.expires_at ?? new Date(Date.parse(now) + resolvedRetentionDays * 86_400_000).toISOString());
     const retentionAction = input.drive_retention_action === 'trash' ? 'trash' : 'keep';
 
     await this.ctx.db.run(
       `INSERT INTO events
          (id, photographer_id, name, event_type, event_date, location, description,
-          access_mode, status, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
+          access_mode, status, storage_folder_id, drive_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
           thumbnail_folder_id, preview_folder_id, large_preview_folder_id,
           downloads_enabled, upload_enabled, expires_at, event_ends_at, event_expiry_at, drive_retention_action,
-          retention_days, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+          retention_days, plan_id, plan_slug, plan_name, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
       [
         albumId,
         photographerId,
@@ -256,6 +293,7 @@ export class AlbumService {
         input.location ?? null,
         input.description ?? null,
         input.access_mode ?? 'public',
+        folders.folderId ?? null,
         folders.folderId ?? null,
         folders.photosFolderId ?? null,
         folders.videosFolderId ?? null,
@@ -269,7 +307,10 @@ export class AlbumService {
         eventEndsAt,
         eventExpiryAt,
         retentionAction,
-        input.retention_days ?? 365,
+        resolvedRetentionDays,
+        snapshotPlanId,
+        snapshotPlanSlug,
+        snapshotPlanName,
         now,
         now,
       ],
@@ -288,7 +329,6 @@ export class AlbumService {
     });
 
     if (input.guest_design) {
-      const currentSub = await new PlansService(this.ctx).getCurrentSubscription(photographerId);
       const tier = getPlanDesignTier(currentSub?.plan ?? null);
       const validated = validateGuestDesignForTier(input.guest_design, tier, null);
       if (!validated.ok) {
@@ -380,19 +420,24 @@ export class AlbumService {
     }
 
     const nextName = patch.name ?? existing.name;
-    if (patch.name && patch.name !== existing.name && existing.storage_folder_id && this.ctx.gdrive) {
-      await this.ctx.gdrive.drive.renameFile(photographerId, existing.storage_folder_id, patch.name).catch(() => null);
+    let folderId = existing.drive_folder_id ?? existing.storage_folder_id ?? null;
+    if (patch.name && patch.name !== existing.name && folderId && this.ctx.gdrive) {
+      await this.ctx.gdrive.drive.renameFile(photographerId, folderId, patch.name).catch(() => null);
     }
 
     const nextStatus = patch.status ?? existing.status;
     const nextAccessMode = patch.access_mode ?? existing.access_mode;
     if (
       (nextStatus === 'published' || nextStatus === 'active' || nextAccessMode !== 'private') &&
-      existing.storage_folder_id &&
+      folderId &&
       this.ctx.gdrive
     ) {
       // Verify server-side Drive folder access before reporting visibility/publish success.
-      await this.ctx.gdrive.drive.verifyExistingFolder(photographerId, existing.storage_folder_id);
+      await this.ctx.gdrive.drive.verifyExistingFolder(photographerId, folderId);
+    }
+    if (!folderId && this.ctx.gdrive) {
+      const ensured = await this.ensureAlbumDriveFolders(photographerId, albumId, { albumNameOverride: nextName }).catch(() => null);
+      folderId = ensured?.folderId ?? null;
     }
     const now = new Date().toISOString();
     const publishedAt =
@@ -507,62 +552,268 @@ export class AlbumService {
     return { album };
   }
 
-  async ensureTargetSubfolder(
+  async ensureAlbumDriveFolders(
+    driveOwnerId: string,
+    albumId: string,
+    options?: { forceVerify?: boolean; albumNameOverride?: string },
+  ): Promise<Partial<AlbumFolderStructure> & { folderId: string }> {
+    return withAlbumFolderLock(albumId, async () => {
+      const album = await this.ctx.db.get<AlbumSummaryRow>(
+        `SELECT id, photographer_id, name, drive_folder_id, storage_folder_id,
+                photos_folder_id, videos_folder_id, other_media_folder_id,
+                thumbnail_folder_id, preview_folder_id, large_preview_folder_id
+         FROM events WHERE id = $1 AND deleted_at IS NULL`,
+        [albumId],
+      );
+      if (!album) throw new EntitlementError('NOT_FOUND', 'Album not found', 404);
+      const ownerId = album.photographer_id || driveOwnerId;
+      let folderId = album.drive_folder_id ?? album.storage_folder_id ?? null;
+
+      if (options?.forceVerify && folderId && this.ctx.gdrive && this.ctx.storage.providerName === 'gdrive') {
+        const token = await this.ctx.gdrive.tokens.getAccessToken(ownerId);
+        const exists = await this.ctx.gdrive.drive.folderExists(token, folderId);
+        if (!exists) {
+          folderId = null;
+          await this.ctx.db.run(
+            `UPDATE events
+             SET storage_folder_id = NULL, drive_folder_id = NULL,
+                 photos_folder_id = NULL, videos_folder_id = NULL, other_media_folder_id = NULL,
+                 thumbnail_folder_id = NULL, preview_folder_id = NULL, large_preview_folder_id = NULL,
+                 updated_at = $1
+             WHERE id = $2`,
+            [new Date().toISOString(), album.id],
+          );
+        } else {
+          // Album folder still exists; repair any missing subfolders (e.g., Originals was deleted in Drive).
+          const [photosFolderId, videosFolderId, otherMediaFolderId, thumbnailFolderId, previewFolderId, largePreviewFolderId] =
+            await Promise.all([
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'Originals', folderId),
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'Videos', folderId),
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'Other_Media', folderId),
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'Thumbnails', folderId),
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'Previews', folderId),
+              this.ctx.gdrive.drive.findOrCreateFolderWithToken(token, 'LargePreviews', folderId),
+            ]);
+          await this.ctx.db.run(
+            `UPDATE events
+             SET storage_folder_id = $1, drive_folder_id = $1,
+                 photos_folder_id = $2, videos_folder_id = $3, other_media_folder_id = $4,
+                 thumbnail_folder_id = $5, preview_folder_id = $6, large_preview_folder_id = $7,
+                 updated_at = $8
+             WHERE id = $9`,
+            [
+              folderId,
+              photosFolderId,
+              videosFolderId,
+              otherMediaFolderId,
+              thumbnailFolderId,
+              previewFolderId,
+              largePreviewFolderId,
+              new Date().toISOString(),
+              album.id,
+            ],
+          );
+          return {
+            folderId,
+            photosFolderId,
+            videosFolderId,
+            otherMediaFolderId,
+            thumbnailFolderId,
+            previewFolderId,
+            largePreviewFolderId,
+          };
+        }
+      }
+
+      if (folderId) {
+        if (!album.drive_folder_id || !album.storage_folder_id) {
+          await this.ctx.db.run(
+            `UPDATE events
+             SET drive_folder_id = COALESCE(drive_folder_id, $1),
+                 storage_folder_id = COALESCE(storage_folder_id, $1),
+                 updated_at = $2
+             WHERE id = $3`,
+            [folderId, new Date().toISOString(), album.id],
+          );
+        }
+        return {
+          folderId,
+          photosFolderId: album.photos_folder_id ?? folderId,
+          videosFolderId: album.videos_folder_id ?? folderId,
+          otherMediaFolderId: album.other_media_folder_id ?? folderId,
+          thumbnailFolderId: album.thumbnail_folder_id ?? undefined,
+          previewFolderId: album.preview_folder_id ?? undefined,
+          largePreviewFolderId: album.large_preview_folder_id ?? undefined,
+        };
+      }
+
+      const created = await this.ensureFoldersForAlbum(
+        ownerId,
+        album.id,
+        options?.albumNameOverride ?? album.name,
+      );
+      if (!created.folderId) {
+        throw new GoogleDriveApiError(
+          'DRIVE_NOT_CONNECTED',
+          'Connect Google Drive before creating album folders or uploading media.',
+          409,
+        );
+      }
+
+      await this.ctx.db.run(
+        `UPDATE events
+         SET storage_folder_id = COALESCE(storage_folder_id, $1),
+             drive_folder_id = COALESCE(drive_folder_id, $1),
+             photos_folder_id = COALESCE(photos_folder_id, $2),
+             videos_folder_id = COALESCE(videos_folder_id, $3),
+             other_media_folder_id = COALESCE(other_media_folder_id, $4),
+             thumbnail_folder_id = COALESCE(thumbnail_folder_id, $5),
+             preview_folder_id = COALESCE(preview_folder_id, $6),
+             large_preview_folder_id = COALESCE(large_preview_folder_id, $7),
+             updated_at = $8
+         WHERE id = $9`,
+        [
+          created.folderId,
+          created.photosFolderId ?? created.folderId,
+          created.videosFolderId ?? created.folderId,
+          created.otherMediaFolderId ?? created.folderId,
+          created.thumbnailFolderId ?? null,
+          created.previewFolderId ?? null,
+          created.largePreviewFolderId ?? null,
+          new Date().toISOString(),
+          album.id,
+        ],
+      );
+
+      if (this.ctx.gdrive && this.ctx.storage.providerName === 'gdrive') {
+        await this.reconcileUnambiguousRootFiles(ownerId, album.id, {
+          folderId: created.folderId,
+          photosFolderId: created.photosFolderId ?? created.folderId,
+          videosFolderId: created.videosFolderId ?? created.folderId,
+          otherMediaFolderId: created.otherMediaFolderId ?? created.folderId,
+          thumbnailFolderId: created.thumbnailFolderId,
+          previewFolderId: created.previewFolderId,
+          largePreviewFolderId: created.largePreviewFolderId,
+        }).catch(() => null);
+      }
+
+      return { ...created, folderId: created.folderId };
+    });
+  }
+
+  private async reconcileUnambiguousRootFiles(
     photographerId: string,
     albumId: string,
-    mediaCategory: 'image' | 'video' | 'other',
-  ): Promise<string> {
-    const album = await this.ctx.db.get<{
+    folders: Partial<AlbumFolderStructure> & { folderId: string },
+  ): Promise<void> {
+    if (!this.ctx.gdrive) return;
+    const assets = await this.ctx.db.query<{
       id: string;
-      name: string;
-      storage_folder_id: string | null;
-      photos_folder_id: string | null;
-      videos_folder_id: string | null;
-      other_media_folder_id: string | null;
+      storage_object_id: string;
+      media_type: string;
+      drive_folder_id: string | null;
+      thumbnail_file_id: string | null;
+      preview_file_id: string | null;
+      large_preview_file_id: string | null;
     }>(
-      `SELECT id, name, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id
-       FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+      `SELECT id, storage_object_id, media_type, drive_folder_id,
+              thumbnail_file_id, preview_file_id, large_preview_file_id
+       FROM photo_assets
+       WHERE event_id = $1 AND photographer_id = $2 AND storage_provider = 'gdrive' AND deleted_at IS NULL`,
       [albumId, photographerId],
     );
-    if (!album) throw new Error('Album not found');
+    if (assets.length === 0) return;
 
-    const pick = (row: typeof album) =>
-      mediaCategory === 'image'
-        ? row.photos_folder_id ?? row.storage_folder_id
-        : mediaCategory === 'video'
-          ? row.videos_folder_id ?? row.storage_folder_id
-          : row.other_media_folder_id ?? row.storage_folder_id;
+    const rootId = await this.ctx.gdrive.drive.getRootFolderId(photographerId);
 
-    const existingTarget = pick(album);
-    if (existingTarget) return existingTarget;
+    const moveIfUnambiguousAndAtRoot = async (fileId: string, targetFolderId: string): Promise<boolean> => {
+      const shareCount = await this.ctx.db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt
+         FROM photo_assets
+         WHERE deleted_at IS NULL
+           AND (storage_object_id = $1 OR thumbnail_file_id = $1 OR preview_file_id = $1 OR large_preview_file_id = $1)`,
+        [fileId],
+      );
+      if (Number(shareCount?.cnt ?? 0) !== 1) return false;
 
-    const created = await this.ensureFoldersForAlbum(photographerId, album.id, album.name);
-    await this.ctx.db.run(
-      `UPDATE events
-       SET storage_folder_id = COALESCE(storage_folder_id, $1),
-           photos_folder_id = COALESCE(photos_folder_id, $2),
-           videos_folder_id = COALESCE(videos_folder_id, $3),
-           other_media_folder_id = COALESCE(other_media_folder_id, $4),
-           updated_at = $5
-       WHERE id = $6`,
-      [
-        created.folderId ?? null,
-        created.photosFolderId ?? created.folderId ?? null,
-        created.videosFolderId ?? created.folderId ?? null,
-        created.otherMediaFolderId ?? created.folderId ?? null,
-        new Date().toISOString(),
-        album.id,
-      ],
+      const meta = await this.ctx.gdrive!.drive.getFileMetadata(photographerId, fileId).catch(() => null);
+      if (!meta || meta.trashed || !Array.isArray(meta.parents)) return false;
+      if (meta.parents.includes(targetFolderId)) return true;
+      const inDriveRoot = meta.parents.length === 0 || (Boolean(rootId) && meta.parents.includes(rootId!));
+      if (!inDriveRoot) return false;
+      await this.ctx.gdrive!.drive.moveFileToFolder(photographerId, fileId, targetFolderId, meta.parents);
+      return true;
+    };
+
+    for (const asset of assets) {
+      const expectedTarget =
+        asset.media_type === 'video'
+          ? folders.videosFolderId ?? folders.folderId
+          : asset.media_type === 'other'
+            ? folders.otherMediaFolderId ?? folders.folderId
+            : folders.photosFolderId ?? folders.folderId;
+      if (!expectedTarget) continue;
+
+      const inTarget = await moveIfUnambiguousAndAtRoot(asset.storage_object_id, expectedTarget).catch(() => false);
+      if (inTarget && asset.drive_folder_id !== expectedTarget) {
+        await this.ctx.db.run(
+          `UPDATE photo_assets SET drive_folder_id = $1, updated_at = $2 WHERE id = $3`,
+          [expectedTarget, new Date().toISOString(), asset.id],
+        );
+      }
+
+      if (asset.thumbnail_file_id && folders.thumbnailFolderId) {
+        await moveIfUnambiguousAndAtRoot(asset.thumbnail_file_id, folders.thumbnailFolderId).catch(() => null);
+      }
+      if (asset.preview_file_id && folders.previewFolderId) {
+        await moveIfUnambiguousAndAtRoot(asset.preview_file_id, folders.previewFolderId).catch(() => null);
+      }
+      if (asset.large_preview_file_id && folders.largePreviewFolderId) {
+        await moveIfUnambiguousAndAtRoot(asset.large_preview_file_id, folders.largePreviewFolderId).catch(() => null);
+      }
+    }
+  }
+
+  async reconcilePhotographerFolderlessAlbums(photographerId: string): Promise<void> {
+    if (!this.ctx.gdrive) return;
+    const rows = await this.ctx.db.query<{ id: string }>(
+      `SELECT id FROM events
+       WHERE photographer_id = $1 AND deleted_at IS NULL AND (drive_folder_id IS NULL OR storage_folder_id IS NULL)`,
+      [photographerId],
     );
+    for (const ev of rows) {
+      await this.ensureAlbumDriveFolders(photographerId, ev.id).catch(() => null);
+    }
+  }
 
+  async ensureTargetSubfolder(
+    actorPhotographerId: string,
+    albumId: string,
+    mediaCategory: 'image' | 'video' | 'other',
+    options?: { forceVerify?: boolean },
+  ): Promise<{ targetFolderId: string; driveOwnerId: string }> {
+    const album = await this.ctx.db.get<{ id: string; photographer_id: string }>(
+      `SELECT e.id, e.photographer_id
+       FROM events e
+       WHERE e.id = $1 AND e.deleted_at IS NULL
+         AND (e.photographer_id = $2 OR EXISTS (
+           SELECT 1 FROM event_members em WHERE em.event_id = e.id AND em.photographer_id = $2
+         ))`,
+      [albumId, actorPhotographerId],
+    );
+    if (!album) throw new EntitlementError('NOT_FOUND', 'Album not found', 404);
+
+    const folders = await this.ensureAlbumDriveFolders(album.photographer_id, album.id, options);
     const target =
       mediaCategory === 'image'
-        ? created.photosFolderId ?? created.folderId
+        ? folders.photosFolderId ?? folders.folderId
         : mediaCategory === 'video'
-          ? created.videosFolderId ?? created.folderId
-          : created.otherMediaFolderId ?? created.folderId;
-    if (!target) throw new Error('DRIVE_NOT_CONNECTED');
-    return target;
+          ? folders.videosFolderId ?? folders.folderId
+          : folders.otherMediaFolderId ?? folders.folderId;
+    if (!target || target.trim().toLowerCase() === 'root') {
+      throw new GoogleDriveApiError('ALBUM_DRIVE_FOLDER_MISSING', 'Album Drive folder could not be resolved.', 409);
+    }
+    return { targetFolderId: target, driveOwnerId: album.photographer_id };
   }
 
   async listEventMembers(ownerPhotographerId: string, eventId: string) {

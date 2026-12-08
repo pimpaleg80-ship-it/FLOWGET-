@@ -29,6 +29,7 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('google_drive_connections', 'albums_folder_id', 'TEXT');
     this.ensureColumn('google_drive_connections', 'connected_at', 'TEXT');
     this.ensureColumn('events', 'cover_file_id', 'TEXT');
+    this.ensureColumn('events', 'drive_folder_id', 'TEXT');
     this.ensureColumn('events', 'photos_folder_id', 'TEXT');
     this.ensureColumn('events', 'videos_folder_id', 'TEXT');
     this.ensureColumn('events', 'other_media_folder_id', 'TEXT');
@@ -63,6 +64,9 @@ export class SqliteDb implements DbClient {
     this.ensureColumn('events', 'cleanup_started_at', 'TEXT');
     this.ensureColumn('events', 'cleanup_completed_at', 'TEXT');
     this.ensureColumn('events', 'guest_design_json', 'TEXT');
+    this.ensureColumn('events', 'plan_id', 'TEXT');
+    this.ensureColumn('events', 'plan_slug', 'TEXT');
+    this.ensureColumn('events', 'plan_name', 'TEXT');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS event_cleanup_jobs (
         id TEXT PRIMARY KEY,
@@ -85,6 +89,19 @@ export class SqliteDb implements DbClient {
         completed_at TEXT
       )
     `);
+    this.ensureColumn('event_cleanup_jobs', 'photographer_name', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'photographer_email', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'plan_name', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'plan_slug', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'retention_days', 'INTEGER');
+    this.ensureColumn('event_cleanup_jobs', 'album_created_at', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'expiry_at', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'admin_profile_id', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'admin_email', 'TEXT');
+    this.ensureColumn('event_cleanup_jobs', 'records_removed_json', "TEXT NOT NULL DEFAULT '{}'");
+    this.ensureColumn('event_cleanup_jobs', 'total_records_removed', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('event_cleanup_jobs', 'deleted_source', "TEXT NOT NULL DEFAULT 'admin_manual'");
+    this.ensureColumn('event_cleanup_jobs', 'override_reason', 'TEXT');
   }
 
   private ensureColumn(table: string, col: string, def: string): void {

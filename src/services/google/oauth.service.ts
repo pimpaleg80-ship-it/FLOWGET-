@@ -39,7 +39,7 @@ export class GoogleOAuthService {
     if (!this.config.googleClientId || !redirectUri) {
       throw new GoogleDriveApiError(
         'GOOGLE_OAUTH_NOT_CONFIGURED',
-        'GOOGLE_CLIENT_ID and GOOGLE_REDIRECT_URI must be configured on the server.',
+        'Google Drive connection is currently unavailable. Please contact support.',
         503,
       );
     }
@@ -77,7 +77,7 @@ export class GoogleOAuthService {
     if (!this.config.googleClientId || !uri) {
       throw new GoogleDriveApiError(
         'GOOGLE_OAUTH_NOT_CONFIGURED',
-        'GOOGLE_CLIENT_ID and GOOGLE_REDIRECT_URI must be configured.',
+        'Google Drive connection is currently unavailable.',
         503,
       );
     }
@@ -103,12 +103,20 @@ export class GoogleOAuthService {
       this.config.jwtSecret,
     );
     if (!claims || claims.typ !== 'gdrive_oauth' || !claims.photographerId || !claims.nonce) {
-      throw new GoogleDriveApiError('INVALID_STATE', 'Invalid or expired OAuth state parameter.', 400);
+      throw new GoogleDriveApiError(
+        'INVALID_STATE',
+        'Your Google Drive connection session expired or is invalid. Please try again.',
+        400,
+      );
     }
 
     const nonceHash = sha256Hex(claims.nonce);
     if (cookieNonceHash && cookieNonceHash !== nonceHash) {
-      throw new GoogleDriveApiError('CSRF_STATE_MISMATCH', 'OAuth state cookie mismatch.', 400);
+      throw new GoogleDriveApiError(
+        'CSRF_STATE_MISMATCH',
+        'Could not verify your Google Drive connection request. Please try again.',
+        400,
+      );
     }
 
     const now = new Date().toISOString();
@@ -121,10 +129,18 @@ export class GoogleOAuthService {
       return { photographerId: claims.photographerId, returnTo: '/studio' };
     }
     if (row.consumed_at) {
-      throw new GoogleDriveApiError('REPLAYED_STATE', 'OAuth state already consumed.', 400);
+      throw new GoogleDriveApiError(
+        'REPLAYED_STATE',
+        'This Google Drive connection link was already used. Please try connecting again.',
+        400,
+      );
     }
     if (Date.parse(row.expires_at) <= Date.now()) {
-      throw new GoogleDriveApiError('EXPIRED_STATE', 'OAuth consent session expired. Please try again.', 400);
+      throw new GoogleDriveApiError(
+        'EXPIRED_STATE',
+        'Your Google Drive connection session expired. Please try connecting again.',
+        400,
+      );
     }
 
     const upd = await this.db.run(
@@ -132,7 +148,11 @@ export class GoogleOAuthService {
       [now, nonceHash],
     );
     if (upd.changes === 0) {
-      throw new GoogleDriveApiError('REPLAYED_STATE', 'OAuth state already consumed.', 400);
+      throw new GoogleDriveApiError(
+        'REPLAYED_STATE',
+        'This Google Drive connection link was already used. Please try connecting again.',
+        400,
+      );
     }
     return { photographerId: row.photographer_id, returnTo: row.return_to ?? '/studio' };
   }
@@ -152,7 +172,12 @@ export class GoogleOAuthService {
     });
 
     if (!res.ok) {
-      throw new GoogleDriveApiError('OAUTH_EXCHANGE_FAILED', `Google token exchange failed (${res.status}).`, 502);
+      console.error('[google/oauth] token exchange failed with status', res.status);
+      throw new GoogleDriveApiError(
+        'OAUTH_EXCHANGE_FAILED',
+        'We could not complete your Google Drive connection. Please try again.',
+        502,
+      );
     }
 
     const tokens = (await res.json()) as {
@@ -164,7 +189,7 @@ export class GoogleOAuthService {
     if (!tokens.refresh_token) {
       throw new GoogleDriveApiError(
         'MISSING_REFRESH_TOKEN',
-        'Google did not return a refresh token. Disconnect app access in Google Account settings or try again.',
+        'Google did not grant ongoing Drive access. Remove FluxGet in your Google Account permissions and reconnect.',
         400,
       );
     }

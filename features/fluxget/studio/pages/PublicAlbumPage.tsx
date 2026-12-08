@@ -18,13 +18,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { MediaQueryOptions, StudioMediaItem } from '../../shared/types/studio.ts';
+import {
+  getUploadBatchLimitError,
+  type MediaQueryOptions,
+  type StudioMediaItem,
+} from '../../shared/types/studio.ts';
 import { sizeOf } from '../../shared/utils/format.ts';
 import { FaceScanModal } from '../components/FaceScanModal.tsx';
 import { GuestExperienceView } from '../components/guest-experience/GuestExperienceView.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
 import { DEFAULT_GUEST_DESIGN, resolveGuestThemeVars } from '../data/guestDesign.ts';
 import * as publicAlbumService from '../services/publicAlbumService.ts';
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 import '../studio.css';
 
 function formatDuration(ms: number | null): string {
@@ -111,7 +116,7 @@ export function PublicAlbumPage() {
         setMediaError(null);
       })
       .catch((err) => {
-        if (active) setMediaError(err instanceof Error ? err.message : 'Failed to load gallery');
+        if (active) setMediaError(toFriendlyErrorMessage(err, 'Could not load gallery media. Please refresh and try again.'));
       })
       .finally(() => {
         if (active) setMediaLoading(false);
@@ -178,7 +183,7 @@ export function PublicAlbumPage() {
       setSelfieDisclaimer(res.disclaimer);
       setSelfieOpen(false);
     } catch (err) {
-      setSelfieError(err instanceof Error ? err.message : 'Face scan failed. Please try again.');
+      setSelfieError(toFriendlyErrorMessage(err, 'Face scan failed. Please try again.'));
     } finally {
       setSelfieBusy(false);
     }
@@ -191,7 +196,7 @@ export function PublicAlbumPage() {
     try {
       await publicAlbumService.downloadPublicZip(shareToken, lookup.album.title, ids);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Download failed');
+      setNotice(toFriendlyErrorMessage(err, 'Could not download photos. Please try again.'));
     } finally {
       setZipBusy(false);
     }
@@ -437,15 +442,21 @@ export function PublicAlbumPage() {
                     const files = Array.from(e.target.files ?? []);
                     e.target.value = '';
                     if (files.length === 0) return;
+                    const batchErr = getUploadBatchLimitError(files.length);
+                    if (batchErr) {
+                      setNotice(batchErr);
+                      return;
+                    }
                     setUploadBusy(true);
                     setUploadPct(0);
                     setNotice(null);
                     void (async () => {
                       let uploaded = 0;
                       try {
-                        for (const f of files) {
+                        for (const [idx, f] of files.entries()) {
                           const res = await publicAlbumService.uploadPublicMedia(shareToken, f, (done, tot) => {
-                            setUploadPct(tot > 0 ? Math.round((done / tot) * 100) : 0);
+                            const frac = tot > 0 ? done / tot : 0;
+                            setUploadPct(Math.round(((idx + frac) / files.length) * 100));
                           });
                           if (res === 'uploaded') uploaded += 1;
                         }
@@ -456,7 +467,7 @@ export function PublicAlbumPage() {
                         await loadLookup();
                         setNotice(uploaded > 0 ? `Uploaded ${uploaded} item(s) to this album.` : 'Already in album.');
                       } catch (err) {
-                        setNotice(err instanceof Error ? err.message : 'Upload failed');
+                        setNotice(toFriendlyErrorMessage(err, "We couldn't upload your photo. Please try again."));
                       } finally {
                         setUploadBusy(false);
                         setUploadPct(0);

@@ -1,3 +1,5 @@
+import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
+
 export type AdminSectionId =
   | 'overview'
   | 'revenue'
@@ -6,6 +8,7 @@ export type AdminSectionId =
   | 'subscriptions'
   | 'plans'
   | 'customers'
+  | 'album-expiry'
   | 'storage'
   | 'coupons'
   | 'invoices'
@@ -23,7 +26,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: T; error?: { message?: string } } | null;
   if (!res.ok || !json?.ok) {
-    throw new Error(json?.error?.message ?? `Admin API error (${res.status})`);
+    throw new Error(toFriendlyErrorMessage(json?.error?.message, 'Unable to complete this admin action. Please try again.'));
   }
   return json.data as T;
 }
@@ -228,4 +231,125 @@ export const saasAdminApi = {
       body: JSON.stringify(body),
     }),
   getAuditLogs: () => req<{ admin_logs: Array<Record<string, unknown>>; payment_logs: Array<Record<string, unknown>> }>('/api/v1/admin/audit-logs'),
+  getAlbumExpiryOverview: () =>
+    req<{
+      total_active: number;
+      expiring_soon: number;
+      expired_albums: number;
+      awaiting_cleanup: number;
+      cleaned_completed: number;
+      cleanup_failed: number;
+    }>('/api/v1/admin/album-expiry/overview'),
+  getAlbumExpiryAlbums: (params: {
+    tab?: string;
+    plan?: string;
+    status?: string;
+    photographer_id?: string;
+    date_from?: string;
+    date_to?: string;
+    q?: string;
+    sort?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    });
+    if (params.tab) qs.set('tab', params.tab);
+    return req<{
+      items: Array<AlbumExpiryItem>;
+      total: number;
+      page: number;
+      limit: number;
+      total_pages: number;
+      photographers: Array<{ id: string; display_name: string; email: string }>;
+    }>(`/api/v1/admin/album-expiry/albums?${qs.toString()}`);
+  },
+  getAlbumExpiryHistory: (params: { q?: string; status?: string; plan?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    });
+    return req<{
+      items: Array<CleanupHistoryItem>;
+      total: number;
+      page: number;
+      limit: number;
+      total_pages: number;
+    }>(`/api/v1/admin/album-expiry/history?${qs.toString()}`);
+  },
+  deleteAlbumFromFluxget: (
+    albumId: string,
+    body: { confirm: true; override_active?: boolean; override_reason?: string; retry_job_id?: string },
+  ) =>
+    req<{
+      already_deleted: boolean;
+      album_id: string;
+      album_name?: string;
+      total_records_removed: number;
+      drive_preserved: boolean;
+    }>(`/api/v1/admin/album-expiry/albums/${encodeURIComponent(albumId)}/delete`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  retryAlbumCleanup: (albumId: string, retry_job_id?: string) =>
+    req<{ already_deleted: boolean; total_records_removed: number; drive_preserved: boolean }>(
+      `/api/v1/admin/album-expiry/albums/${encodeURIComponent(albumId)}/retry`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: true, ...(retry_job_id ? { retry_job_id } : {}) }),
+      },
+    ),
 };
+
+export interface AlbumExpiryItem {
+  id: string;
+  name: string;
+  photographer_id: string;
+  photographer_name: string;
+  photographer_email: string;
+  plan_slug: string | null;
+  plan_name: string;
+  retention_days: number;
+  created_at: string;
+  published_at: string | null;
+  expiry_at: string;
+  days_remaining: number;
+  days_overdue: number;
+  is_expired: boolean;
+  photo_count: number;
+  total_bytes: number;
+  status: string;
+  cleanup_status: string;
+  expiry_status: 'active' | 'expiring_soon' | 'expired' | 'cleanup_in_progress' | 'cleanup_completed' | 'cleanup_failed';
+  expiry_status_label: string;
+  has_drive_folder: boolean;
+  last_cleanup_error: string | null;
+  failed_job_id: string | null;
+}
+
+export interface CleanupHistoryItem {
+  id: string;
+  event_id: string;
+  album_name: string;
+  photographer_id: string;
+  photographer_name: string;
+  photographer_email: string;
+  plan_name: string;
+  plan_slug: string | null;
+  retention_days: number;
+  expiry_at: string | null;
+  cleanup_date: string;
+  admin_email: string | null;
+  status: string;
+  status_label: string;
+  total_records_removed: number;
+  drive_preserved: boolean;
+  has_drive_folder: boolean;
+  last_error: string | null;
+  can_retry: boolean;
+  override_reason: string | null;
+}

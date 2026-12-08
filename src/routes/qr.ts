@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { QrService } from '../services/qr/qr.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const qrRequestSchema = z.object({
   album_id: z.string().uuid(),
@@ -45,7 +46,7 @@ export function createQrRoutes(appCtx: AppContext): Hono {
 
     const parsed = qrRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const album = await appCtx.db.get<{ id: string; access_mode: string }>(
@@ -91,7 +92,7 @@ export function createQrRoutes(appCtx: AppContext): Hono {
 
     const parsed = qrRevokeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
 
     const album = await appCtx.db.get<{ id: string }>(

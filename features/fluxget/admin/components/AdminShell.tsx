@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Banknote,
   BookOpen,
+  CalendarClock,
   CreditCard,
   FileSpreadsheet,
   FileText,
@@ -36,6 +37,7 @@ const SAAS_NAV: ReadonlyArray<{ id: AdminSectionId; path: string; label: string;
   { id: 'subscriptions', path: '/admin/subscriptions', label: 'Subscriptions', Icon: CreditCard },
   { id: 'plans', path: '/admin/plans', label: 'Plans', Icon: Banknote },
   { id: 'customers', path: '/admin/customers', label: 'Customers', Icon: Users },
+  { id: 'album-expiry', path: '/admin/album-expiry', label: 'Album Expiry & Cleanup', Icon: CalendarClock },
   { id: 'storage', path: '/admin/storage', label: 'Storage', Icon: HardDrive },
   { id: 'coupons', path: '/admin/coupons', label: 'Coupons', Icon: Percent },
   { id: 'invoices', path: '/admin/invoices', label: 'Invoices', Icon: FileText },

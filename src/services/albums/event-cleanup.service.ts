@@ -18,6 +18,7 @@ interface ExpiredEventRow {
   photographer_id: string;
   name: string;
   drive_retention_action: 'keep' | 'trash';
+  drive_folder_id: string | null;
   storage_folder_id: string | null;
   photos_folder_id: string | null;
   videos_folder_id: string | null;
@@ -76,7 +77,7 @@ export class EventCleanupService {
     const now = new Date().toISOString();
     const candidates = await this.ctx.db.query<ExpiredEventRow>(
       `SELECT id, photographer_id, name, drive_retention_action,
-              storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
+              drive_folder_id, storage_folder_id, photos_folder_id, videos_folder_id, other_media_folder_id,
               thumbnail_folder_id, preview_folder_id, large_preview_folder_id
        FROM events
        WHERE event_ends_at IS NOT NULL
@@ -133,6 +134,7 @@ export class EventCleanupService {
           ev.thumbnail_folder_id,
           ev.preview_folder_id,
           ev.large_preview_folder_id,
+          ev.drive_folder_id,
           ev.storage_folder_id,
         ]) {
           if (folderId && !protectedRoots.has(folderId)) idSet.add(folderId);
@@ -161,7 +163,7 @@ export class EventCleanupService {
             ev.id,
             ev.name,
             retention,
-            ev.storage_folder_id,
+            ev.drive_folder_id ?? ev.storage_folder_id,
             JSON.stringify(targetIds),
             initialJobStatus,
             now,
@@ -280,6 +282,34 @@ export class EventCleanupService {
       );
       return nextStatus === 'failed' ? 'failed' : 'retried';
     }
+  }
+
+  /** Marks expired albums inactive and revokes QR tokens WITHOUT auto-deleting database records or Drive files. */
+  async enforceExpiryAccessOnly(): Promise<{ expired_marked: number }> {
+    const now = new Date().toISOString();
+    const expiredRows = await this.ctx.db.query<{ id: string }>(
+      `SELECT id FROM events
+       WHERE deleted_at IS NULL
+         AND status != 'expired'
+         AND ((event_expiry_at IS NOT NULL AND event_expiry_at <= $1)
+              OR (expires_at IS NOT NULL AND expires_at <= $1))`,
+      [now],
+    );
+    if (expiredRows.length === 0) return { expired_marked: 0 };
+
+    const ids = expiredRows.map((r) => r.id);
+    const placeholders = ids.map((_, idx) => `$${idx + 2}`).join(', ');
+    await this.ctx.db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE events SET status = 'expired', updated_at = $1 WHERE id IN (${placeholders})`,
+        [now, ...ids],
+      );
+      await tx.run(
+        `UPDATE event_access_tokens SET revoked_at = COALESCE(revoked_at, $1) WHERE event_id IN (${placeholders})`,
+        [now, ...ids],
+      );
+    });
+    return { expired_marked: ids.length };
   }
 
   async runCleanupBatch(limit = 5): Promise<{

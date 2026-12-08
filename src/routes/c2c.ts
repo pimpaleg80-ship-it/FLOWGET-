@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getClientIp, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { authenticateBridgeDevice, C2cService } from '../services/c2c/c2c.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 const pairCodeSchema = z.object({
   device_name: z.string().min(1).max(80).default('Studio Bridge'),
@@ -78,7 +79,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = pairCodeSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const data = await c2c.createPairingCode(actor.photographerId, actor.profileId, parsed.data.device_name, getClientIp(c));
     return c.json({ ok: true, data }, 201);
@@ -97,7 +98,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = createCameraSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await c2c.createCameraProfile(
       actor.photographerId,
@@ -131,7 +132,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = updateCameraSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await c2c.updateCameraProfile(
       actor.photographerId,
@@ -166,7 +167,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     }
     const parsed = bridgePairSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await c2c.completePairing({
       pairingCode: parsed.data.pairing_code,
@@ -184,7 +185,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (bridge instanceof Response) return bridge;
     const parsed = heartbeatSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const data = await c2c.bridgeHeartbeat(bridge, {
       lanIp: parsed.data.lan_ip,
@@ -199,7 +200,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (bridge instanceof Response) return bridge;
     const parsed = testReportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const now = new Date().toISOString();
     const mappedStatus = parsed.data.status === 'connected' ? 'connected' : parsed.data.status === 'failed' ? 'error' : 'waiting';
@@ -221,7 +222,7 @@ export function createC2cRoutes(appCtx: AppContext): Hono {
     if (bridge instanceof Response) return bridge;
     const parsed = transferReportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     const res = await c2c.upsertTransferJob(bridge, {
       cameraProfileId: parsed.data.camera_profile_id,

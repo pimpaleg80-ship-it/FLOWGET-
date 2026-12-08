@@ -23,6 +23,7 @@ export interface DriveFileMeta {
   name: string;
   mimeType: string;
   size: number | null;
+  parents?: string[];
   width: number | null;
   height: number | null;
   durationMillis: number | null;
@@ -42,8 +43,9 @@ export interface DriveStreamResult {
 }
 
 function sanitizeDriveFolderName(raw: string): string {
-  const cleaned = raw.trim().replace(/[/\\<>:"|?*]/g, '_').replace(/\s+/g, '_');
-  return cleaned.slice(0, 96) || 'Untitled_Album';
+  // Preserve spaces so Drive folder names match FluxGet album titles cleanly.
+  const cleaned = raw.trim().replace(/[/\\<>:"|?*\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.slice(0, 120) || 'Untitled Album';
 }
 
 function escapeDriveQueryValue(val: string): string {
@@ -173,13 +175,30 @@ export class GoogleDriveService {
     return { rootFolderId, albumsFolderId };
   }
 
-  async ensureAlbumFolders(photographerId: string, albumId: string, albumTitle: string): Promise<DriveAlbumFolders> {
-    const { albumsFolderId } = await this.ensurePhotographerReady(photographerId);
+  async ensureAlbumFolders(photographerId: string, _albumId: string, albumTitle: string): Promise<DriveAlbumFolders> {
+    let { albumsFolderId } = await this.ensurePhotographerReady(photographerId);
     const token = await this.tokens.getAccessToken(photographerId);
+    const folderName = sanitizeDriveFolderName(albumTitle);
 
-    const existing = await this.findFolderByNameWithToken(token, sanitizeDriveFolderName(albumTitle), albumsFolderId);
-    const folderName = existing ? `album_${albumId.slice(0, 8)}_${sanitizeDriveFolderName(albumTitle)}` : sanitizeDriveFolderName(albumTitle);
-    const folderId = await this.createFolderWithToken(token, folderName, albumsFolderId);
+    let folderId: string;
+    try {
+      folderId = await this.createFolderWithToken(token, folderName, albumsFolderId);
+    } catch (err) {
+      // Heal stale/trashed root hierarchy if Drive returns 404 for the cached Albums parent.
+      if (err instanceof GoogleDriveApiError && err.code === 'DRIVE_FILE_NOT_FOUND') {
+        const rebuilt = await this.ensureRootHierarchyWithToken(token, null, null);
+        await this.db.run(
+          `UPDATE google_drive_connections
+           SET root_folder_id = $1, albums_folder_id = $2, updated_at = $3
+           WHERE photographer_id = $4`,
+          [rebuilt.rootFolderId, rebuilt.albumsFolderId, new Date().toISOString(), photographerId],
+        );
+        albumsFolderId = rebuilt.albumsFolderId;
+        folderId = await this.createFolderWithToken(token, folderName, albumsFolderId);
+      } else {
+        throw err;
+      }
+    }
 
     const [photosFolderId, videosFolderId, otherMediaFolderId, thumbnailFolderId, previewFolderId, largePreviewFolderId] = await Promise.all([
       this.findOrCreateFolderWithToken(token, 'Originals', folderId),
@@ -205,13 +224,68 @@ export class GoogleDriveService {
     return { thumbnailFolderId, previewFolderId, largePreviewFolderId };
   }
 
-  async uploadBufferResumable(input: {
+  async uploadBufferMultipart(input: {
     photographerId: string;
     folderId: string;
     filename: string;
     mimeType: string;
     buffer: Buffer;
   }): Promise<string> {
+    const folderId = input.folderId?.trim();
+    if (!folderId || folderId.toLowerCase() === 'root') {
+      throw new GoogleDriveApiError(
+        'ALBUM_DRIVE_FOLDER_MISSING',
+        'Album Google Drive folder ID is missing. Refusing to upload to Drive root.',
+        409,
+      );
+    }
+    const token = await this.tokens.getAccessToken(input.photographerId);
+    const boundary = `fluxget-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const metaPart = Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+        JSON.stringify({ name: input.filename, parents: [folderId] }) +
+        `\r\n--${boundary}\r\nContent-Type: ${input.mimeType}\r\n\r\n`,
+      'utf8',
+    );
+    const tailPart = Buffer.from(`\r\n--${boundary}--`, 'utf8');
+    const multipartBody = Buffer.concat([metaPart, input.buffer, tailPart]);
+
+    const res = await fetchWithDriveBackoff(`${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+        'Content-Length': String(multipartBody.length),
+      },
+      body: new Uint8Array(multipartBody),
+    });
+    if (!res.ok) {
+      throw classifyDriveHttpError(res.status, await res.text().catch(() => ''), 'uploadBufferMultipart');
+    }
+    const file = (await res.json()) as { id?: string };
+    if (!file.id) {
+      throw new GoogleDriveApiError(
+        'DRIVE_UPLOAD_INCOMPLETE',
+        'We could not finish saving your photo to Google Drive. Please try again.',
+        502,
+      );
+    }
+    return file.id;
+  }
+
+  async uploadBufferResumable(input: {
+    photographerId: string;
+    folderId: string;
+    filename: string;
+    mimeType: string;
+    buffer: Buffer;
+    preferMultipart?: boolean;
+  }): Promise<string> {
+    const allowMultipart =
+      (input.preferMultipart ?? process.env.NODE_ENV !== 'test') && input.buffer.length <= 5 * 1024 * 1024;
+    if (allowMultipart) {
+      return this.uploadBufferMultipart(input);
+    }
     const { sessionUri } = await this.initResumableUpload({
       photographerId: input.photographerId,
       folderId: input.folderId,
@@ -228,23 +302,40 @@ export class GoogleDriveService {
       mimeType: input.mimeType,
     });
     if (!res.completed || !res.storageObjectId) {
-      throw new GoogleDriveApiError('DRIVE_UPLOAD_INCOMPLETE', 'Drive derivative upload did not complete', 502);
+      throw new GoogleDriveApiError(
+        'DRIVE_UPLOAD_INCOMPLETE',
+        'We could not save the processed photo preview. Please try again.',
+        502,
+      );
     }
     return res.storageObjectId;
   }
 
   async verifyExistingFolder(photographerId: string, folderId: string): Promise<{ id: string; name: string }> {
+    const trimmed = folderId.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'root') {
+      throw new GoogleDriveApiError('INVALID_DRIVE_FOLDER', 'Cannot select Google Drive root directly as an album folder.', 400);
+    }
     const token = await this.tokens.getAccessToken(photographerId);
     const res = await fetchWithDriveBackoff(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed`,
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(trimmed)}?fields=id,name,mimeType,trashed,capabilities(canAddChildren)`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!res.ok) {
       throw classifyDriveHttpError(res.status, await res.text().catch(() => ''), 'verifyFolder');
     }
-    const meta = (await res.json()) as { id: string; name: string; mimeType: string; trashed?: boolean };
+    const meta = (await res.json()) as {
+      id: string;
+      name: string;
+      mimeType: string;
+      trashed?: boolean;
+      capabilities?: { canAddChildren?: boolean };
+    };
     if (meta.trashed || meta.mimeType !== FOLDER_MIME) {
       throw new GoogleDriveApiError('INVALID_DRIVE_FOLDER', 'Selected Google Drive item is not an active folder.', 400);
+    }
+    if (meta.capabilities?.canAddChildren === false) {
+      throw new GoogleDriveApiError('DRIVE_PERMISSION_DENIED', 'Your Google Drive account cannot upload into that folder.', 403);
     }
     return { id: meta.id, name: meta.name };
   }
@@ -268,19 +359,48 @@ export class GoogleDriveService {
     filename: string;
     mimeType: string;
     totalBytes: number;
+    origin?: string;
+    skipRootCheck?: boolean;
   }): Promise<{ sessionUri: string; tempKey: string }> {
+    const folderId = input.folderId?.trim();
+    if (!folderId || folderId.toLowerCase() === 'root') {
+      throw new GoogleDriveApiError(
+        'ALBUM_DRIVE_FOLDER_MISSING',
+        'Album Google Drive folder ID is missing. Refusing to upload to Drive root.',
+        409,
+      );
+    }
+    if (!input.skipRootCheck) {
+      const conn = await this.db.get<{ root_folder_id: string | null; albums_folder_id: string | null }>(
+        `SELECT root_folder_id, albums_folder_id FROM google_drive_connections WHERE photographer_id = $1`,
+        [input.photographerId],
+      );
+      if (conn && (folderId === conn.root_folder_id || folderId === conn.albums_folder_id)) {
+        throw new GoogleDriveApiError(
+          'INVALID_UPLOAD_DESTINATION',
+          'Refusing to upload media directly into the FLUXGET root directory.',
+          409,
+        );
+      }
+    }
+
     const token = await this.tokens.getAccessToken(input.photographerId);
+    const reqHeaders: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': input.mimeType,
+      'X-Upload-Content-Length': String(input.totalBytes),
+    };
+    if (input.origin) {
+      // Setting Origin on init binds Drive CORS headers for direct browser PUT chunks to the sessionUri.
+      reqHeaders.Origin = input.origin;
+    }
     const res = await fetchWithDriveBackoff(`${DRIVE_UPLOAD_BASE}/files?uploadType=resumable&fields=id,name,mimeType,size`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': input.mimeType,
-        'X-Upload-Content-Length': String(input.totalBytes),
-      },
+      headers: reqHeaders,
       body: JSON.stringify({
         name: input.filename,
-        parents: [input.folderId],
+        parents: [folderId],
       }),
     });
     const sessionUri = res.headers.get('location');
@@ -309,7 +429,10 @@ export class GoogleDriveService {
     });
 
     if (res.status === 308) {
-      return { completed: false, uploadedBytes: input.endByte + 1 };
+      const rangeHdr = res.headers.get('range');
+      const m = rangeHdr ? /^bytes=0-(\d+)$/.exec(rangeHdr.trim()) : null;
+      const acknowledged = m ? Number(m[1]) + 1 : input.endByte + 1;
+      return { completed: false, uploadedBytes: acknowledged };
     }
     if (res.status === 200 || res.status === 201) {
       const file = (await res.json()) as { id: string };
@@ -321,7 +444,7 @@ export class GoogleDriveService {
   async getFileMetadata(photographerId: string, driveFileId: string): Promise<DriveFileMeta> {
     const token = await this.tokens.getAccessToken(photographerId);
     const fields =
-      'id,name,mimeType,size,thumbnailLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis),createdTime,modifiedTime,trashed';
+      'id,name,mimeType,size,parents,thumbnailLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis),createdTime,modifiedTime,trashed';
     const res = await fetchWithDriveBackoff(
       `${DRIVE_API_BASE}/files/${encodeURIComponent(driveFileId)}?fields=${encodeURIComponent(fields)}`,
       { headers: { Authorization: `Bearer ${token}` } },
@@ -334,6 +457,7 @@ export class GoogleDriveService {
       name: string;
       mimeType: string;
       size?: string;
+      parents?: string[];
       thumbnailLink?: string;
       imageMediaMetadata?: { width?: number; height?: number };
       videoMediaMetadata?: { width?: number; height?: number; durationMillis?: string };
@@ -349,6 +473,7 @@ export class GoogleDriveService {
       name: f.name,
       mimeType: f.mimeType,
       size: f.size ? Number(f.size) : null,
+      parents: Array.isArray(f.parents) ? f.parents : undefined,
       width,
       height,
       durationMillis,
@@ -454,6 +579,47 @@ export class GoogleDriveService {
       contentType: thumbRes.headers.get('content-type') ?? 'image/jpeg',
       refreshedLink: link,
     };
+  }
+
+  async getRootFolderId(photographerId: string): Promise<string | null> {
+    const token = await this.tokens.getAccessToken(photographerId);
+    const res = await fetchWithDriveBackoff(`${DRIVE_API_BASE}/files/root?fields=id`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { id?: string } | null;
+    return data?.id ?? null;
+  }
+
+  async moveFileToFolder(
+    photographerId: string,
+    driveFileId: string,
+    targetFolderId: string,
+    currentParents: string[] = [],
+  ): Promise<void> {
+    const target = targetFolderId.trim();
+    if (!target || target.toLowerCase() === 'root') {
+      throw new GoogleDriveApiError(
+        'INVALID_DRIVE_FOLDER',
+        'Unable to organize this file in Google Drive. Please check your album folder.',
+        400,
+      );
+    }
+    const token = await this.tokens.getAccessToken(photographerId);
+    const removeList = currentParents.filter((p) => p && p !== target);
+    const params = new URLSearchParams({ addParents: target, fields: 'id,parents' });
+    if (removeList.length > 0) params.set('removeParents', removeList.join(','));
+    const res = await fetchWithDriveBackoff(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(driveFileId)}?${params.toString()}`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+      },
+    );
+    if (!res.ok) {
+      throw classifyDriveHttpError(res.status, await res.text().catch(() => ''), 'moveFileToFolder');
+    }
   }
 
   async renameFile(photographerId: string, driveFileId: string, name: string): Promise<void> {

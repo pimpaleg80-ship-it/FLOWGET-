@@ -5,6 +5,7 @@ import { getClientIp, writeAuditLog, type AppContext } from '../context.ts';
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { EntitlementError } from '../services/billing/plans.service.ts';
 import { renderQrDataUrl, renderQrSvg, UpiPaymentService } from '../services/payments/upi.service.ts';
+import { validationErrorResponse } from './http-errors.ts';
 
 function handleErr(c: Context, err: unknown) {
   if (err instanceof EntitlementError) {
@@ -47,7 +48,7 @@ export function createPaymentRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = createPaymentSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const payment = await upi.createPaymentRequest(actor.photographerId, actor.profileId, parsed.data);
@@ -95,7 +96,7 @@ export function createPaymentRoutes(appCtx: AppContext): Hono {
     if (actor instanceof Response) return actor;
     const parsed = submitUtrSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
-      return c.json({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+      return validationErrorResponse(c, parsed.error);
     }
     try {
       const updated = await upi.submitUtrEvidence(actor.photographerId, actor.profileId, c.req.param('paymentId'), parsed.data);

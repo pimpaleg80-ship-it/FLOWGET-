@@ -13,25 +13,13 @@ export type AdminSectionId =
   | 'payment-settings'
   | 'audit-logs';
 
-const ADMIN_TOKEN_KEY = 'fg-admin-jwt';
-
-function adminHeaders(): Record<string, string> {
-  try {
-    const token = window.localStorage.getItem(ADMIN_TOKEN_KEY);
-    return token ? { authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: {
-      ...adminHeaders(),
       ...(init?.headers ?? {}),
     },
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: T; error?: { message?: string } } | null;
   if (!res.ok || !json?.ok) {
@@ -204,8 +192,7 @@ export const saasAdminApi = {
     }),
   downloadInvoicePdf: async (invoiceId: string, invoiceNumber: string) => {
     const res = await fetch(`/api/v1/admin/invoices/${encodeURIComponent(invoiceId)}/pdf`, {
-      headers: adminHeaders(),
-      credentials: 'same-origin',
+      credentials: 'include',
     });
     if (!res.ok) throw new Error('Invoice download failed');
     const blob = await res.blob();

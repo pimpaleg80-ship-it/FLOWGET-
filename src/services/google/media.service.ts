@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { previewPath, type AppContext } from '../../context.ts';
 import { hashIpDaily } from '../security/token-hash.service.ts';
 
@@ -420,7 +420,7 @@ export class MediaService {
     }
 
     const pass = new PassThrough();
-    const archive = archiver('zip', { store: true });
+    const archive = new ZipArchive({ store: true });
     archive.on('error', (err) => pass.destroy(err));
     archive.pipe(pass);
 

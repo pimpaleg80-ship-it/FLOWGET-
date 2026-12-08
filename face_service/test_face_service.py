@@ -58,7 +58,54 @@ def test_search_rejects_oversized_selfie():
         files={"selfie": ("huge.jpg", BytesIO(b"x" * (5 * 1024 * 1024 + 1)), "image/jpeg")},
         data={"candidates_json": "[]"},
     )
-    assert res.status_code == 400
+    assert res.status_code == 413
+
+
+def test_face_service_secret_and_bounds(monkeypatch):
+    def fake_extract(self, image_bytes: bytes, max_faces: int = 20):
+        return [DetectedFace(bbox=[10, 10, 40, 40], det_score=0.99, embedding=[1.0, 0.0, 0.0])]
+
+    monkeypatch.setattr(LocalFaceEngine, "extract_embeddings", fake_extract)
+    client = TestClient(main.app)
+
+    monkeypatch.setenv("FACE_SERVICE_SECRET", "top-secret-face-key")
+    no_hdr = client.post(
+        "/v1/extract",
+        files={"image": ("img.jpg", BytesIO(_dummy_jpeg_bytes()), "image/jpeg")},
+    )
+    assert no_hdr.status_code == 401
+
+    bad_hdr = client.post(
+        "/v1/extract",
+        headers={"X-Face-Service-Secret": "wrong-key"},
+        files={"image": ("img.jpg", BytesIO(_dummy_jpeg_bytes()), "image/jpeg")},
+    )
+    assert bad_hdr.status_code == 401
+
+    ok_hdr = client.post(
+        "/v1/extract",
+        headers={"X-Face-Service-Secret": "top-secret-face-key"},
+        files={"image": ("img.jpg", BytesIO(_dummy_jpeg_bytes()), "image/jpeg")},
+    )
+    assert ok_hdr.status_code == 200
+
+    # Fail closed in production if FACE_SERVICE_SECRET is unset
+    monkeypatch.delenv("FACE_SERVICE_SECRET", raising=False)
+    monkeypatch.setenv("ENV", "production")
+    prod_unset = client.post(
+        "/v1/extract",
+        files={"image": ("img.jpg", BytesIO(_dummy_jpeg_bytes()), "image/jpeg")},
+    )
+    assert prod_unset.status_code == 503
+    monkeypatch.delenv("ENV", raising=False)
+
+    too_many = [{"photo_asset_id": f"p{i}", "embedding": [0.1, 0.2]} for i in range(5001)]
+    res_many = client.post(
+        "/v1/search",
+        files={"selfie": ("s.jpg", BytesIO(_dummy_jpeg_bytes()), "image/jpeg")},
+        data={"candidates_json": json.dumps(too_many)},
+    )
+    assert res_many.status_code == 413
 
 
 def test_real_yunet_sface_models_load_and_infer():

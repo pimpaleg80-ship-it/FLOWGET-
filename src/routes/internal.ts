@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { authenticateAdmin } from '../middleware/auth.ts';
+import { timingSafeEqualString } from '../security/crypto.ts';
 import { ImageJobService } from '../services/images/image-job.service.ts';
 
 const processSchema = z.object({
@@ -15,9 +16,9 @@ const retrySchema = z.object({
 });
 
 async function authorizeInternal(c: Context, appCtx: AppContext): Promise<boolean> {
-  const cronSecret = process.env.CRON_SECRET || process.env.INTERNAL_JOB_SECRET;
+  const cronSecret = (process.env.CRON_SECRET || process.env.INTERNAL_JOB_SECRET || '').trim();
   const header = c.req.header('authorization') ?? '';
-  if (cronSecret && header === `Bearer ${cronSecret}`) {
+  if (cronSecret && timingSafeEqualString(header, `Bearer ${cronSecret}`)) {
     return true;
   }
   const admin = await authenticateAdmin(c, appCtx);

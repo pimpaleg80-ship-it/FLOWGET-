@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../context.ts';
+import { timingSafeEqualString } from '../security/crypto.ts';
 import { EventCleanupService } from '../services/albums/event-cleanup.service.ts';
 import { ImageJobService } from '../services/images/image-job.service.ts';
 
@@ -8,7 +9,7 @@ function authorizeCron(authHeader: string | undefined): { ok: true } | { ok: fal
   if (!secret) {
     return { ok: false, status: 503, code: 'CRON_NOT_CONFIGURED', message: 'Cron secret not configured' };
   }
-  if ((authHeader ?? '') !== `Bearer ${secret}`) {
+  if (!timingSafeEqualString(authHeader ?? '', `Bearer ${secret}`)) {
     return { ok: false, status: 401, code: 'UNAUTHORIZED', message: 'Unauthorized' };
   }
   return { ok: true };

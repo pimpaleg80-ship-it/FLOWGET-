@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = 25.0
 
     admin_api_key: str = ""
+    upstash_redis_rest_url: str = ""
+    upstash_redis_rest_token: str = ""
 
     root_website_url: str = "https://flowget.vercel.app/"
     allowed_crawl_domains: str = "flowget.vercel.app"

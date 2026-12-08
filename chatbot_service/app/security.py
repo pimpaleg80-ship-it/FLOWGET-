@@ -7,10 +7,12 @@ import ipaddress
 import re
 import socket
 import time
+import uuid
 from collections import defaultdict, deque
 from threading import Lock
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import Header, HTTPException, status
 
 from app.config import Settings
@@ -141,11 +143,19 @@ def verify_admin_access(
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory per-client sliding window rate limiter."""
+    """Thread-safe sliding window rate limiter with optional Upstash Redis backing."""
 
-    def __init__(self, max_requests: int, window_seconds: int = 60) -> None:
+    def __init__(
+        self,
+        max_requests: int,
+        window_seconds: int = 60,
+        upstash_url: str = "",
+        upstash_token: str = "",
+    ) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self.upstash_url = (upstash_url or "").strip().rstrip("/")
+        self.upstash_token = (upstash_token or "").strip()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = Lock()
 
@@ -161,6 +171,37 @@ class SlidingWindowRateLimiter:
                 return False, retry_after
             q.append(now)
             return True, 0
+
+    async def check_distributed(self, client_key: str) -> tuple[bool, int]:
+        if not self.upstash_url or not self.upstash_token:
+            return self.check(client_key)
+
+        now_ms = int(time.time() * 1000)
+        window_ms = self.window_seconds * 1000
+        cutoff_ms = now_ms - window_ms
+        redis_key = f"rl:bot:{client_key}"
+        member = f"{now_ms}:{uuid.uuid4()}"
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.post(
+                    f"{self.upstash_url}/pipeline",
+                    headers={"Authorization": f"Bearer {self.upstash_token}"},
+                    json=[
+                        ["ZREMRANGEBYSCORE", redis_key, 0, cutoff_ms],
+                        ["ZCARD", redis_key],
+                        ["ZADD", redis_key, now_ms, member],
+                        ["PEXPIRE", redis_key, window_ms],
+                    ],
+                )
+            if resp.status_code != 200:
+                return self.check(client_key)
+            data = resp.json()
+            count_before = int(data[1].get("result", 0))
+            if count_before >= self.max_requests:
+                return False, self.window_seconds
+            return True, 0
+        except Exception:
+            return self.check(client_key)
 
 
 def sanitize_public_error(exc: Exception) -> str:

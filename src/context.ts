@@ -28,9 +28,21 @@ export function ensureRuntimeDirs(config: AppConfig): void {
 }
 
 export function getClientIp(c: Context): string {
+  // Prefer trusted Vercel edge / proxy headers over client-controlled X-Forwarded-For left entries.
+  const vercelFwd = c.req.header('x-vercel-forwarded-for');
+  if (vercelFwd) {
+    const ip = vercelFwd.split(',')[0]?.trim();
+    if (ip) return ip;
+  }
+  const realIp = c.req.header('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
   const fwd = c.req.header('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  return c.req.header('x-real-ip') ?? '127.0.0.1';
+  if (fwd) {
+    const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return '127.0.0.1';
 }
 
 export function previewPath(config: AppConfig, eventId: string, photoId: string, size: 'thumb' | 'medium'): string {

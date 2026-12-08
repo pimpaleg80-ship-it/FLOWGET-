@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { getClientIp, writeAuditLog } from '../context.ts';
+import { timingSafeEqualString } from '../security/crypto.ts';
 import {
   REFRESH_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -108,6 +109,23 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
   });
 
   app.post('/bootstrap-admin', async (c) => {
+    const ip = getClientIp(c);
+    const gate = await appCtx.rateLimiter.checkDistributed(`auth:bootstrap:${ip}`, 5, 15 * 60_000);
+    if (!gate.allowed) {
+      return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many bootstrap attempts' } }, 429);
+    }
+
+    const expectedSecret = (appCtx.config.bootstrapAdminSecret || process.env.BOOTSTRAP_ADMIN_SECRET || '').trim();
+    if (appCtx.config.nodeEnv === 'production' && !expectedSecret) {
+      return c.json({ ok: false, error: { code: 'BOOTSTRAP_DISABLED', message: 'Bootstrap admin is disabled' } }, 403);
+    }
+    if (expectedSecret || appCtx.config.nodeEnv === 'production') {
+      const providedSecret = (c.req.header('x-bootstrap-secret') ?? '').trim();
+      if (!timingSafeEqualString(providedSecret, expectedSecret)) {
+        return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid bootstrap secret' } }, 401);
+      }
+    }
+
     const adminCount = await appCtx.db.get<{ cnt: number | string }>(
       `SELECT COUNT(*) AS cnt FROM profiles WHERE role = 'admin'`,
     );
@@ -137,7 +155,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
   app.post('/signup', async (c) => {
     const ip = getClientIp(c);
-    const gate = appCtx.rateLimiter.check(`auth:signup:${ip}`, 10, 5 * 60_000);
+    const gate = await appCtx.rateLimiter.checkDistributed(`auth:signup:${ip}`, 10, 5 * 60_000);
     if (!gate.allowed) {
       return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many signup attempts' } }, 429);
     }
@@ -206,7 +224,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
   app.post('/login', async (c) => {
     const ip = getClientIp(c);
-    const gate = appCtx.rateLimiter.check(`auth:login:${ip}`, 25, 5 * 60_000);
+    const gate = await appCtx.rateLimiter.checkDistributed(`auth:login:${ip}`, 25, 5 * 60_000);
     if (!gate.allowed) {
       return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many login attempts' } }, 429);
     }
@@ -341,7 +359,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
   app.post('/forgot-password', async (c) => {
     const ip = getClientIp(c);
-    const gate = appCtx.rateLimiter.check(`auth:recover:${ip}`, 5, 15 * 60_000);
+    const gate = await appCtx.rateLimiter.checkDistributed(`auth:recover:${ip}`, 5, 15 * 60_000);
     if (!gate.allowed) {
       return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many reset requests' } }, 429);
     }

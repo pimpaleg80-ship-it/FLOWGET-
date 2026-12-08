@@ -1,20 +1,33 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { StudioSession } from '../../shared/types/studio.ts';
 
-const STUDIO_SESSION_KEY = 'fg-studio-session';
+const STUDIO_UI_SESSION_KEY = 'fg-studio-session';
+
+interface StoredUiMeta {
+  mode: 'api';
+  email: string;
+  displayName: string;
+}
 
 function readStoredSession(): StudioSession | null {
   try {
-    const raw = window.localStorage.getItem(STUDIO_SESSION_KEY);
+    const raw = window.localStorage.getItem(STUDIO_UI_SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StudioSession>;
-    if (parsed.mode === 'api' && parsed.token && parsed.email) {
+    const parsed = JSON.parse(raw) as Partial<StoredUiMeta & { token?: string; refreshToken?: string }>;
+    if (parsed.mode === 'api' && parsed.email) {
+      // Rewrite without legacy raw tokens if an older browser cache stored them.
+      if (parsed.token || parsed.refreshToken) {
+        saveSessionMeta({
+          mode: 'api',
+          email: parsed.email,
+          displayName: parsed.displayName ?? parsed.email,
+        });
+      }
       return {
         mode: 'api',
         email: parsed.email,
         displayName: parsed.displayName ?? parsed.email,
-        token: parsed.token,
-        refreshToken: parsed.refreshToken,
+        token: 'cookie-session',
       };
     }
     return null;
@@ -23,12 +36,17 @@ function readStoredSession(): StudioSession | null {
   }
 }
 
-function saveSession(session: StudioSession | null): void {
+function saveSessionMeta(session: Pick<StudioSession, 'email' | 'displayName'> & { mode: 'api' } | null): void {
   try {
     if (session) {
-      window.localStorage.setItem(STUDIO_SESSION_KEY, JSON.stringify(session));
+      const meta: StoredUiMeta = {
+        mode: 'api',
+        email: session.email,
+        displayName: session.displayName,
+      };
+      window.localStorage.setItem(STUDIO_UI_SESSION_KEY, JSON.stringify(meta));
     } else {
-      window.localStorage.removeItem(STUDIO_SESSION_KEY);
+      window.localStorage.removeItem(STUDIO_UI_SESSION_KEY);
     }
   } catch {
     // Ignore storage quota/access errors.
@@ -57,11 +75,32 @@ export function useStudioAuth() {
   const [session, setSession] = useState<StudioSession | null>(readStoredSession);
 
   useEffect(() => {
-    if (session) return;
     let active = true;
-    fetch('/api/v1/auth/me', { credentials: 'same-origin' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: { ok?: boolean; data?: { profile?: { email: string; full_name: string; role: 'admin' | 'photographer' } } } | null) => {
+    const validateOrHydrate = async () => {
+      try {
+        let res = await fetch('/api/v1/auth/me', { credentials: 'include' });
+        if (res.status === 401) {
+          const refRes = await fetch('/api/v1/auth/refresh', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({}),
+          });
+          if (refRes.ok) {
+            res = await fetch('/api/v1/auth/me', { credentials: 'include' });
+          }
+        }
+        if (!res.ok) {
+          if (active && session) {
+            saveSessionMeta(null);
+            setSession(null);
+          }
+          return;
+        }
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { profile?: { email: string; full_name: string; role: 'admin' | 'photographer' } };
+        };
         const p = json?.data?.profile;
         if (active && json?.ok && p?.email && p.role !== 'admin') {
           const restored: StudioSession = {
@@ -70,91 +109,36 @@ export function useStudioAuth() {
             displayName: p.full_name || p.email,
             token: 'cookie-session',
           };
-          saveSession(restored);
+          saveSessionMeta(restored);
           setSession(restored);
         }
-      })
-      .catch(() => null);
-    return () => {
-      active = false;
-    };
-  }, [session]);
-
-  useEffect(() => {
-    if (!session || session.mode !== 'api' || !session.token) return;
-    let active = true;
-    const validate = async () => {
-      try {
-        const headers: Record<string, string> = {};
-        if (session.token !== 'cookie-session') {
-          headers.authorization = `Bearer ${session.token}`;
-        }
-        const res = await fetch('/api/v1/auth/me', {
-          headers,
-          credentials: 'same-origin',
-        });
-        if (res.ok) return;
-
-        // Try refreshing via Supabase refresh token before dropping the session.
-        if (res.status === 401 && session.refreshToken) {
-          const refRes = await fetch('/api/v1/auth/refresh', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify({ refresh_token: session.refreshToken }),
-          });
-          const refJson = (await refRes.json().catch(() => null)) as AuthResponsePayload | null;
-          if (refRes.ok && refJson?.ok && refJson.data?.access_token && active) {
-            const refreshed: StudioSession = {
-              ...session,
-              token: refJson.data.access_token,
-              refreshToken: refJson.data.refresh_token ?? session.refreshToken,
-            };
-            saveSession(refreshed);
-            setSession(refreshed);
-            return;
-          }
-        }
-
-        if (active) {
-          saveSession(null);
-          setSession(null);
-        }
       } catch {
-        // Keep session if backend is temporarily unreachable.
+        // Keep UI metadata if backend is temporarily unreachable.
       }
     };
-    void validate();
+    void validateOrHydrate();
     return () => {
       active = false;
     };
-  }, [session]);
+    // Run once on mount; login/logout update state explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const applyAuthenticated = useCallback((json: AuthResponsePayload): StudioAuthResult => {
     const profile = json.data?.profile;
-    const accessToken = json.data?.access_token;
-    if (!profile || !accessToken) {
+    if (!profile) {
       return { ok: false, error: 'Unable to complete sign-in. Please try again.' };
     }
     if (profile.role === 'admin') {
-      try {
-        window.localStorage.setItem('fg-admin-jwt', accessToken);
-        if (json.data?.refresh_token) {
-          window.localStorage.setItem('fg-admin-refresh', json.data.refresh_token);
-        }
-      } catch {
-        // Ignore storage error.
-      }
       return { ok: true, role: 'admin' };
     }
     const next: StudioSession = {
       mode: 'api',
       email: profile.email,
       displayName: profile.full_name,
-      token: accessToken,
-      refreshToken: json.data?.refresh_token ?? undefined,
+      token: 'cookie-session',
     };
-    saveSession(next);
+    saveSessionMeta(next);
     setSession(next);
     return { ok: true, role: 'photographer' };
   }, []);
@@ -165,11 +149,11 @@ export function useStudioAuth() {
         const res = await fetch('/api/v1/auth/login', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          credentials: 'same-origin',
+          credentials: 'include',
           body: JSON.stringify({ email: email.trim(), password }),
         });
         const json = (await res.json()) as AuthResponsePayload;
-        if (!res.ok || !json.ok || !json.data?.access_token || !json.data.profile) {
+        if (!res.ok || !json.ok || !json.data?.profile) {
           return { ok: false, error: json.error?.message ?? 'Invalid email or password' };
         }
         return applyAuthenticated(json);
@@ -189,6 +173,7 @@ export function useStudioAuth() {
         const res = await fetch('/api/v1/auth/signup', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ email: email.trim(), password, full_name: fullName.trim() }),
         });
         const json = (await res.json()) as AuthResponsePayload;
@@ -214,6 +199,7 @@ export function useStudioAuth() {
       const res = await fetch('/api/v1/auth/forgot-password', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           email: email.trim(),
           redirect_to: `${window.location.origin}/login`,
@@ -230,20 +216,13 @@ export function useStudioAuth() {
   }, []);
 
   const signOut = useCallback(() => {
-    if (session?.mode === 'api' && session.token) {
-      const headers: Record<string, string> = {};
-      if (session.token !== 'cookie-session') {
-        headers.authorization = `Bearer ${session.token}`;
-      }
-      void fetch('/api/v1/auth/logout', {
-        method: 'POST',
-        headers,
-        credentials: 'same-origin',
-      }).catch(() => null);
-    }
-    saveSession(null);
+    void fetch('/api/v1/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => null);
+    saveSessionMeta(null);
     setSession(null);
-  }, [session]);
+  }, []);
 
   return {
     session,

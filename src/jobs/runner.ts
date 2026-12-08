@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { enqueueJob, previewPath, type AppContext } from '../context.ts';
 
 interface JobRow {
@@ -185,7 +185,7 @@ async function handleZipExport(appCtx: AppContext, job: JobRow): Promise<Record<
   await fsp.mkdir(appCtx.config.tempZipDir, { recursive: true });
   const zipPath = path.join(appCtx.config.tempZipDir, `${job.id}.zip`);
   const out = fs.createWriteStream(zipPath);
-  const archive = archiver('zip', { store: true });
+  const archive = new ZipArchive({ store: true });
   archive.pipe(out);
 
   const usedNames = new Set<string>();

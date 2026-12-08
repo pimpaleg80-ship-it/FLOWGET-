@@ -131,7 +131,7 @@ export async function authenticateActivePhotographer(
 }
 
 export async function authenticateGuestSession(c: Context, appCtx: AppContext): Promise<GuestActor | Response> {
-  const token = bearerFromHeaderOnly(c) ?? readAuthCookie(c, GUEST_COOKIE_NAME) ?? c.req.query('session') ?? null;
+  const token = bearerFromHeaderOnly(c) ?? readAuthCookie(c, GUEST_COOKIE_NAME) ?? null;
   if (!token) {
     return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Missing guest session token' } }, 401);
   }

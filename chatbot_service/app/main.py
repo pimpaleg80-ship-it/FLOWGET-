@@ -50,7 +50,12 @@ class AppContainer:
         self.settings = settings
         self.storage = Storage(settings.resolved_db_path())
         self.gemini = GeminiService(settings)
-        self.limiter = SlidingWindowRateLimiter(max_requests=settings.rate_limit_per_minute, window_seconds=60)
+        self.limiter = SlidingWindowRateLimiter(
+            max_requests=settings.rate_limit_per_minute,
+            window_seconds=60,
+            upstash_url=settings.upstash_redis_rest_url,
+            upstash_token=settings.upstash_redis_rest_token,
+        )
         self.storage.seed_from_markdown(settings.knowledge_seed_path)
 
 
@@ -92,13 +97,23 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return await call_next(request)
 
     def _client_ip(request: Request) -> str:
+        vercel_fwd = request.headers.get("x-vercel-forwarded-for")
+        if vercel_fwd:
+            ip = vercel_fwd.split(",")[0].strip()
+            if ip:
+                return ip
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
         return request.client.host if request.client else "unknown"
 
-    def _enforce_rate_limit(request: Request) -> None:
-        allowed, retry_after = container.limiter.check(_client_ip(request))
+    async def _enforce_rate_limit(request: Request) -> None:
+        allowed, retry_after = await container.limiter.check_distributed(_client_ip(request))
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -124,7 +139,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/chat")
     async def chat(payload: ChatRequest, request: Request) -> JSONResponse:
-        _enforce_rate_limit(request)
+        await _enforce_rate_limit(request)
         try:
             clean_message = sanitize_user_text(payload.message, settings.max_message_length)
         except ValueError as exc:
@@ -163,7 +178,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/chat/stream")
     async def chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
-        _enforce_rate_limit(request)
+        await _enforce_rate_limit(request)
         try:
             clean_message = sanitize_user_text(payload.message, settings.max_message_length)
         except ValueError as exc:

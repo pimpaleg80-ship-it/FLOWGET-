@@ -63,7 +63,7 @@ export async function createApp(
     storage = new LocalDiskStorage(config.localStorageDir);
   }
 
-  const face = options.faceProvider ?? new PythonFaceSearchClient(config.faceServiceUrl);
+  const face = options.faceProvider ?? new PythonFaceSearchClient(config.faceServiceUrl, config.faceServiceSecret);
 
   const ctx: AppContext = {
     config,
@@ -72,13 +72,16 @@ export async function createApp(
     storage,
     gdrive,
     face,
-    rateLimiter: new SlidingRateLimiter(),
+    rateLimiter: new SlidingRateLimiter({
+      upstashUrl: config.upstashRedisRestUrl,
+      upstashToken: config.upstashRedisRestToken,
+    }),
   };
 
   const app = new Hono();
 
   const configuredOrigins = new Set<string>();
-  for (const rawUrl of [config.publicGalleryBaseUrl, config.googleRedirectUri]) {
+  for (const rawUrl of [config.appBaseUrl, config.publicGalleryBaseUrl, config.googleRedirectUri, ...config.allowedOrigins]) {
     if (!rawUrl) continue;
     try {
       configuredOrigins.add(new URL(rawUrl).origin);
@@ -100,7 +103,6 @@ export async function createApp(
         allowed =
           parsed.origin === hostOrigin ||
           configuredOrigins.has(parsed.origin) ||
-          parsed.hostname.endsWith('.vercel.app') ||
           isLocalDev;
       } catch {
         allowed = false;
@@ -124,8 +126,12 @@ export async function createApp(
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    c.header(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://va.vercel-scripts.com https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://drive.google.com https://*.supabase.co https://*.supabase.in; media-src 'self' blob: https://*.googleusercontent.com https://drive.google.com; connect-src 'self' https://*.supabase.co https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://va.vercel-scripts.com https://vitals.vercel-insights.com http://127.0.0.1:47821 http://localhost:47821; frame-src 'self' https://accounts.google.com https://docs.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com",
+    );
     if (config.nodeEnv === 'production') {
-      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
     }
 
     const reqPath = new URL(c.req.url).pathname;

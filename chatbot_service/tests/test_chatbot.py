@@ -140,3 +140,30 @@ def test_rate_limit_and_widget_serving(tmp_path: Path):
         assert client.post("/api/chat", json={"message": "hi 1"}).status_code == 200
         assert client.post("/api/chat", json={"message": "hi 2"}).status_code == 200
         assert client.post("/api/chat", json={"message": "hi 3"}).status_code == 429
+
+
+def test_crawler_blocks_ssrf_redirects():
+    import asyncio
+    from unittest.mock import AsyncMock
+    import httpx
+    from app.crawler import _fetch_static_html
+
+    req = httpx.Request("GET", "https://flowget.vercel.app/start")
+    redirect_to_metadata = httpx.Response(
+        302,
+        headers={"location": "http://169.254.169.254/latest/meta-data/"},
+        request=req,
+    )
+    redirect_to_evil = httpx.Response(
+        302,
+        headers={"location": "https://evil.example.com/phish"},
+        request=req,
+    )
+
+    with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=redirect_to_metadata)):
+        with pytest.raises(ValueError):
+            asyncio.run(_fetch_static_html("https://flowget.vercel.app/start", ["flowget.vercel.app"]))
+
+    with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=redirect_to_evil)):
+        with pytest.raises(ValueError):
+            asyncio.run(_fetch_static_html("https://flowget.vercel.app/start", ["flowget.vercel.app"]))

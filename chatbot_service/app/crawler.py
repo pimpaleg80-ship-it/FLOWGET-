@@ -129,14 +129,31 @@ async def _render_with_playwright(url: str) -> CrawledPage | None:
     return None
 
 
-async def _fetch_static_html(url: str) -> CrawledPage:
-    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-        resp = await client.get(url, headers={"User-Agent": _USER_AGENT})
-        resp.raise_for_status()
-        return _extract_from_html(str(resp.url), resp.text)
+async def _fetch_static_html(
+    url: str,
+    allowed_domains: list[str] | None = None,
+    max_redirects: int = 3,
+) -> CrawledPage:
+    domains = allowed_domains if allowed_domains is not None else [urlparse(url).hostname or ""]
+    current = validate_public_http_url(url, [d for d in domains if d])
+
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+        for _ in range(max_redirects + 1):
+            resp = await client.get(current, headers={"User-Agent": _USER_AGENT})
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                location = resp.headers.get("location")
+                if not location:
+                    break
+                next_url = urljoin(current, location)
+                current = validate_public_http_url(next_url, [d for d in domains if d])
+                continue
+            resp.raise_for_status()
+            return _extract_from_html(str(resp.url), resp.text)
+
+    raise ValueError("Too many redirects")
 
 
-async def fetch_rendered_page(url: str) -> CrawledPage:
+async def fetch_rendered_page(url: str, allowed_domains: list[str] | None = None) -> CrawledPage:
     """Render JS-heavy pages via Crawl4AI -> Playwright -> httpx fallback."""
     page = await _render_with_crawl4ai(url)
     if page and len(page.content) >= 120:
@@ -146,7 +163,7 @@ async def fetch_rendered_page(url: str) -> CrawledPage:
     if pw_page and len(pw_page.content) >= 80:
         return pw_page
 
-    return await _fetch_static_html(url)
+    return await _fetch_static_html(url, allowed_domains=allowed_domains)
 
 
 async def crawl_website(
@@ -192,7 +209,7 @@ async def crawl_website(
 
             discovered += 1
             try:
-                page = await fetch_rendered_page(safe_url)
+                page = await fetch_rendered_page(safe_url, allowed_domains=allowed_domains)
             except Exception as exc:
                 logger.warning("Failed to crawl %s: %s", safe_url, exc)
                 continue

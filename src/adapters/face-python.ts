@@ -8,14 +8,20 @@ import type {
 export class PythonFaceSearchClient implements FaceSearchProvider {
   readonly providerName = 'python_local';
   private baseUrl: string;
+  private secret: string;
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string, secret = '') {
     const normalized = (baseUrl || 'http://127.0.0.1:8100').trim();
     this.baseUrl = normalized.endsWith('/') ? normalized : `${normalized}/`;
+    this.secret = secret.trim();
   }
 
   private endpoint(pathname: string): URL {
     return new URL(pathname.replace(/^\/+/, ''), this.baseUrl);
+  }
+
+  private authHeaders(): Record<string, string> {
+    return this.secret ? { 'x-face-service-secret': this.secret } : {};
   }
 
   async health(): Promise<{ ok: boolean; modelsReady: boolean }> {
@@ -34,6 +40,7 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
     form.append('image', new Blob([new Uint8Array(imageBuffer)], { type: 'image/jpeg' }), filename);
     const res = await fetch(this.endpoint('v1/extract'), {
       method: 'POST',
+      headers: this.authHeaders(),
       body: form,
       signal: AbortSignal.timeout(30_000),
     });
@@ -62,6 +69,7 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
 
     const res = await fetch(this.endpoint('v1/search'), {
       method: 'POST',
+      headers: this.authHeaders(),
       body: form,
       signal: AbortSignal.timeout(20_000),
     });

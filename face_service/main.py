@@ -1,12 +1,17 @@
 """FastAPI local HTTP wrapper for PhotoAI face detection and event-scoped selfie search."""
+import hmac
 import json
+import os
 from typing import Any
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from engine import DEFAULT_COSINE_THRESHOLD, LocalFaceEngine, ModelsNotReadyError
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_SELFIE_BYTES = 5 * 1024 * 1024
+MAX_CANDIDATES_BYTES = 10 * 1024 * 1024
+MAX_CANDIDATES_ITEMS = 5000
+_CHUNK_SIZE = 256 * 1024
 
 app = FastAPI(title="PhotoAI Local Face Service", version="0.1.0")
 engine = LocalFaceEngine()
@@ -18,6 +23,41 @@ class CandidateRecord(BaseModel):
     bbox: list[float] = Field(default_factory=list)
 
 
+def _is_production_env() -> bool:
+    env_val = (os.environ.get("ENV") or os.environ.get("NODE_ENV") or "").strip().lower()
+    return env_val == "production" or os.environ.get("VERCEL") == "1"
+
+
+def verify_face_service_secret(
+    x_face_service_secret: str | None = Header(default=None, alias="X-Face-Service-Secret"),
+) -> None:
+    expected = (os.environ.get("FACE_SERVICE_SECRET") or "").strip()
+    if not expected:
+        if _is_production_env():
+            raise HTTPException(status_code=503, detail="Face service secret is not configured")
+        return
+    provided = (x_face_service_secret or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+async def _read_bounded(upload: UploadFile, max_bytes: int, label: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"{label} exceeds size limit")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if len(raw) == 0:
+        raise HTTPException(status_code=400, detail=f"{label} payload is empty")
+    return raw
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -27,15 +67,13 @@ def health() -> dict[str, Any]:
     }
 
 
-@app.post("/v1/extract")
+@app.post("/v1/extract", dependencies=[Depends(verify_face_service_secret)])
 async def extract_faces(
     image: UploadFile = File(...),
     max_faces: int = Form(20),
 ) -> dict[str, Any]:
-    raw = await image.read()
+    raw = await _read_bounded(image, MAX_IMAGE_BYTES, "Image")
     try:
-        if len(raw) == 0 or len(raw) > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=400, detail="Image empty or exceeds 25 MB limit")
         faces = engine.extract_embeddings(raw, max_faces=max(1, min(max_faces, 50)))
         return {
             "faces": [
@@ -52,21 +90,27 @@ async def extract_faces(
         del raw
 
 
-@app.post("/v1/search")
+@app.post("/v1/search", dependencies=[Depends(verify_face_service_secret)])
 async def search_selfie(
     selfie: UploadFile = File(...),
     candidates_json: str = Form(...),
     threshold: float = Form(DEFAULT_COSINE_THRESHOLD),
     top_k: int = Form(50),
 ) -> dict[str, Any]:
-    raw = await selfie.read()
-    try:
-        if len(raw) == 0 or len(raw) > MAX_SELFIE_BYTES:
-            raise HTTPException(status_code=400, detail="Selfie empty or exceeds 5 MB limit")
+    if len(candidates_json.encode("utf-8")) > MAX_CANDIDATES_BYTES:
+        raise HTTPException(status_code=413, detail="Candidates payload exceeds 10 MB limit")
 
+    raw = await _read_bounded(selfie, MAX_SELFIE_BYTES, "Selfie")
+    try:
         try:
             parsed = json.loads(candidates_json)
+            if not isinstance(parsed, list):
+                raise ValueError("candidates_json must be a JSON array")
+            if len(parsed) > MAX_CANDIDATES_ITEMS:
+                raise HTTPException(status_code=413, detail="Too many candidates")
             candidates = [CandidateRecord.model_validate(c).model_dump() for c in parsed]
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid candidates payload: {exc}") from exc
 

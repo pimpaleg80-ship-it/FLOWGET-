@@ -533,6 +533,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
       const res = await uploads.uploadChunk({
         photographerId: row.photographer_id,
         sessionId: c.req.param('sessionId'),
+        eventId: row.event_id,
         chunk: body,
         startByte: range ? range.start : 0,
         endByte: range ? range.end : body.length - 1,
@@ -561,7 +562,7 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: false, error: { code: 'UPLOADS_DISABLED', message: 'Uploads are disabled for this album' } }, 403);
     }
     try {
-      const res = await uploads.completeSession(row.photographer_id, c.req.param('sessionId'));
+      const res = await uploads.completeSession(row.photographer_id, c.req.param('sessionId'), row.event_id);
       if (!res.ok) return c.json({ ok: false, error: { code: res.code, message: res.message } }, res.status);
       return c.json({ ok: true, data: res.data }, 200);
     } catch (err) {

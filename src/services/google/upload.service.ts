@@ -207,11 +207,20 @@ export class UploadService {
   async uploadChunk(input: {
     photographerId: string;
     sessionId: string;
+    eventId?: string;
     chunk: Buffer;
     startByte: number;
     endByte: number;
     totalBytes: number;
   }) {
+    const sql = input.eventId
+      ? `SELECT id, expected_bytes, uploaded_bytes, mime_type, resumable_session_uri_enc, temp_storage_key, status
+         FROM upload_sessions WHERE id = $1 AND photographer_id = $2 AND event_id = $3`
+      : `SELECT id, expected_bytes, uploaded_bytes, mime_type, resumable_session_uri_enc, temp_storage_key, status
+         FROM upload_sessions WHERE id = $1 AND photographer_id = $2`;
+    const params = input.eventId
+      ? [input.sessionId, input.photographerId, input.eventId]
+      : [input.sessionId, input.photographerId];
     const session = await this.ctx.db.get<{
       id: string;
       expected_bytes: number;
@@ -220,11 +229,7 @@ export class UploadService {
       resumable_session_uri_enc: string;
       temp_storage_key: string;
       status: string;
-    }>(
-      `SELECT id, expected_bytes, uploaded_bytes, mime_type, resumable_session_uri_enc, temp_storage_key, status
-       FROM upload_sessions WHERE id = $1 AND photographer_id = $2`,
-      [input.sessionId, input.photographerId],
-    );
+    }>(sql, params);
     if (!session) return { ok: false as const, status: 404 as const, code: 'NOT_FOUND', message: 'Upload session not found' };
     if (session.status === 'completed') {
       return { ok: false as const, status: 409 as const, code: 'ALREADY_COMPLETED', message: 'Session already completed' };
@@ -292,7 +297,11 @@ export class UploadService {
     return hash.digest('hex');
   }
 
-  async completeSession(photographerId: string, sessionId: string) {
+  async completeSession(photographerId: string, sessionId: string, eventId?: string) {
+    const sql = eventId
+      ? `SELECT * FROM upload_sessions WHERE id = $1 AND photographer_id = $2 AND event_id = $3`
+      : `SELECT * FROM upload_sessions WHERE id = $1 AND photographer_id = $2`;
+    const params = eventId ? [sessionId, photographerId, eventId] : [sessionId, photographerId];
     const session = await this.ctx.db.get<{
       id: string;
       event_id: string;
@@ -307,10 +316,7 @@ export class UploadService {
       temp_storage_key: string;
       status: string;
       photo_asset_id: string | null;
-    }>(
-      `SELECT * FROM upload_sessions WHERE id = $1 AND photographer_id = $2`,
-      [sessionId, photographerId],
-    );
+    }>(sql, params);
     if (!session) return { ok: false as const, status: 404 as const, code: 'NOT_FOUND', message: 'Upload session not found' };
     if (session.status === 'completed' && session.photo_asset_id) {
       const existing = await this.ctx.db.get<{ status: string }>(

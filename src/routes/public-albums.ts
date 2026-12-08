@@ -7,6 +7,7 @@ import { getClientIp, type AppContext } from '../context.ts';
 import { ALLOWED_IMAGE_MIMES, detectImageMime } from '../security/magic-bytes.ts';
 import { AlbumAccessService } from '../services/albums/album-access.service.ts';
 import { parseGuestDesignJson } from '../services/albums/guest-design.ts';
+import { indexEventUnindexedPhotos } from '../services/face/face-index.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -402,6 +403,8 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
     if (!detected || !ALLOWED_IMAGE_MIMES.has(detected)) {
       return c.json({ ok: false, error: { code: 'INVALID_IMAGE', message: 'Unsupported selfie format' } }, 415);
     }
+
+    await indexEventUnindexedPhotos(appCtx, row.event_id, 10).catch(() => 0);
 
     const candidatesRows = await appCtx.db.query<{
       photo_asset_id: string;

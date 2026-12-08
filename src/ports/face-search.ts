@@ -18,7 +18,7 @@ export interface FaceMatchResult {
 
 export interface FaceSearchProvider {
   readonly providerName: string;
-  health(): Promise<{ ok: boolean; modelsReady: boolean }>;
+  health(warm?: boolean): Promise<{ ok: boolean; modelsReady: boolean }>;
   extractFaces(imageBuffer: Buffer, filename?: string): Promise<ExtractedFace[]>;
   searchSelfie(
     selfieBuffer: Buffer,

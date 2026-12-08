@@ -170,6 +170,10 @@ export function PublicAlbumPage() {
     setSelfieBusy(true);
     try {
       const res = await publicAlbumService.searchPublicSelfie(shareToken, file);
+      if (res.selfieFacesDetected === 0) {
+        setSelfieError('No clear face detected. Center your face in good light and try again.');
+        return;
+      }
       setSelfieFilterIds(res.matchedIds);
       setSelfieDisclaimer(res.disclaimer);
       setSelfieOpen(false);

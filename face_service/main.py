@@ -59,7 +59,12 @@ async def _read_bounded(upload: UploadFile, max_bytes: int, label: str) -> bytes
 
 
 @app.get("/health")
-def health() -> dict[str, Any]:
+def health(warm: bool = False) -> dict[str, Any]:
+    if warm and not engine.models_available():
+        try:
+            engine._ensure_loaded()
+        except ModelsNotReadyError:
+            pass
     return {
         "ok": True,
         "engine": "opencv_yunet_sface",

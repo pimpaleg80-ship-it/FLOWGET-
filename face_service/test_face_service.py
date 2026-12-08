@@ -114,3 +114,44 @@ def test_real_yunet_sface_models_load_and_infer():
     faces = real_engine.extract_embeddings(_dummy_jpeg_bytes())
     assert faces == []
 
+
+def test_tmp_models_fallback_and_warm_health(tmp_path, monkeypatch):
+    import shutil
+    from fastapi.testclient import TestClient
+    import engine as engine_mod
+    import main as main_mod
+
+    empty_models = tmp_path / "bundled_models"
+    fake_tmp = tmp_path / "tmp_models"
+    monkeypatch.setattr(engine_mod, "TMP_MODELS_DIR", fake_tmp)
+    monkeypatch.setenv("VERCEL", "1")
+
+    called_dirs: list = []
+
+    def fake_ensure_models(target_dir):
+        called_dirs.append(target_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(engine_mod.DEFAULT_MODELS_DIR / engine_mod.YUNET_FILE, target_dir / engine_mod.YUNET_FILE)
+        shutil.copy2(engine_mod.DEFAULT_MODELS_DIR / engine_mod.SFACE_FILE, target_dir / engine_mod.SFACE_FILE)
+        return {"yunet": target_dir / engine_mod.YUNET_FILE, "sface": target_dir / engine_mod.SFACE_FILE}
+
+    monkeypatch.setattr(engine_mod, "ensure_models", fake_ensure_models)
+
+    eng = LocalFaceEngine(models_dir=empty_models)
+    assert eng.models_available() is False
+
+    monkeypatch.setattr(main_mod, "engine", eng)
+    client = TestClient(main_mod.app)
+
+    cold = client.get("/health")
+    assert cold.status_code == 200
+    assert cold.json()["models_ready"] is False
+    assert called_dirs == []
+
+    warm = client.get("/health?warm=1")
+    assert warm.status_code == 200
+    assert warm.json() == {"ok": True, "engine": "opencv_yunet_sface", "models_ready": True}
+    assert called_dirs == [fake_tmp]
+    assert eng.models_available() is True
+
+

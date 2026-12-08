@@ -316,7 +316,8 @@ describe('Flowget local-first backend end-to-end', () => {
       aliceJwt,
     );
     assert.equal(fsEnable.status, 200);
-    assert.equal(fsEnable.json.data.queued_index_jobs, 1);
+    assert.equal(fsEnable.json.data.indexed_now, 1);
+    assert.equal(fsEnable.json.data.queued_index_jobs, 0);
     await drainAllJobs(ctx);
 
     const fsNoConsent = await app.request('/api/v1/guest/gallery/face-search', {

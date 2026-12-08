@@ -183,7 +183,7 @@ export async function downloadPublicZip(
 export async function searchPublicSelfie(
   shareToken: string,
   selfieFile: File,
-): Promise<{ disclaimer: string; matchedIds: string[] }> {
+): Promise<{ disclaimer: string; matchedIds: string[]; selfieFacesDetected?: number }> {
   const form = new FormData();
   form.append('consent_accepted', 'true');
   form.append('selfie', selfieFile);
@@ -197,6 +197,7 @@ export async function searchPublicSelfie(
     error?: { message?: string };
     data?: {
       disclaimer: string;
+      selfie_faces_detected?: number;
       matches: Array<{ photo_id: string }>;
     };
   } | null;
@@ -206,6 +207,7 @@ export async function searchPublicSelfie(
   return {
     disclaimer: json.data.disclaimer,
     matchedIds: json.data.matches.map((m) => m.photo_id),
+    selfieFacesDetected: json.data.selfie_faces_detected,
   };
 }
 

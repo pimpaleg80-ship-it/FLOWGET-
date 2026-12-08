@@ -24,9 +24,11 @@ export class PythonFaceSearchClient implements FaceSearchProvider {
     return this.secret ? { 'x-face-service-secret': this.secret } : {};
   }
 
-  async health(): Promise<{ ok: boolean; modelsReady: boolean }> {
+  async health(warm = false): Promise<{ ok: boolean; modelsReady: boolean }> {
     try {
-      const res = await fetch(this.endpoint('health'), { signal: AbortSignal.timeout(3000) });
+      const target = this.endpoint('health');
+      if (warm) target.searchParams.set('warm', '1');
+      const res = await fetch(target, { signal: AbortSignal.timeout(warm ? 25_000 : 3000) });
       if (!res.ok) return { ok: false, modelsReady: false };
       const body = (await res.json()) as { ok?: boolean; models_ready?: boolean };
       return { ok: Boolean(body.ok), modelsReady: Boolean(body.models_ready) };

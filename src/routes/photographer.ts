@@ -5,6 +5,7 @@ import { enqueueJob, getClientIp, writeAuditLog, type AppContext } from '../cont
 import { authenticateActivePhotographer } from '../middleware/auth.ts';
 import { AlbumService } from '../services/albums/album.service.ts';
 import { EntitlementError, PlansService } from '../services/billing/plans.service.ts';
+import { indexEventUnindexedPhotos } from '../services/face/face-index.service.ts';
 import { GoogleDriveApiError } from '../services/google/drive-http.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { UploadService } from '../services/google/upload.service.ts';
@@ -530,11 +531,19 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
       [eventId, enabledVal, purgeAt, now],
     );
 
+    let indexedNow = 0;
     let queuedJobs = 0;
     let purgeJobId: string | null = null;
     if (parsed.data.enabled) {
+      indexedNow = await indexEventUnindexedPhotos(appCtx, eventId, 8).catch(() => 0);
       const photos = await appCtx.db.query<{ id: string }>(
-        `SELECT id FROM photo_assets WHERE event_id = $1 AND media_type = 'image' AND status = 'ready' AND deleted_at IS NULL`,
+        `SELECT pa.id
+         FROM photo_assets pa
+         WHERE pa.event_id = $1 AND pa.media_type = 'image' AND pa.status = 'ready' AND pa.deleted_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM processing_jobs pj
+             WHERE pj.photo_asset_id = pa.id AND pj.job_type = 'face_index' AND pj.status = 'succeeded'
+           )`,
         [eventId],
       );
       for (const p of photos) {
@@ -547,6 +556,8 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
         queuedJobs++;
       }
     } else if (purgeAt) {
+      await appCtx.db.run(`DELETE FROM face_index_records WHERE event_id = $1`, [eventId]);
+      await appCtx.db.run(`DELETE FROM processing_jobs WHERE event_id = $1 AND job_type = 'face_index'`, [eventId]);
       purgeJobId = await enqueueJob(appCtx.db, {
         eventId,
         photographerId: actor.photographerId,
@@ -556,7 +567,13 @@ export function createPhotographerRoutes(appCtx: AppContext): Hono {
 
     return c.json({
       ok: true,
-      data: { event_id: eventId, enabled: parsed.data.enabled, queued_index_jobs: queuedJobs, purge_job_id: purgeJobId },
+      data: {
+        event_id: eventId,
+        enabled: parsed.data.enabled,
+        indexed_now: indexedNow,
+        queued_index_jobs: queuedJobs,
+        purge_job_id: purgeJobId,
+      },
     });
   });
 

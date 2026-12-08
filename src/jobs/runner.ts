@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import { enqueueJob, previewPath, type AppContext } from '../context.ts';
+import { indexSinglePhotoFaces } from '../services/face/face-index.service.ts';
 
 interface JobRow {
   id: string;
@@ -128,39 +129,11 @@ async function handleGeneratePreviewAndMetadata(appCtx: AppContext, job: JobRow)
 
 async function handleFaceIndex(appCtx: AppContext, job: JobRow): Promise<void> {
   if (!job.photo_asset_id || !job.event_id || !job.photographer_id) return;
-  const setting = await appCtx.db.get<{ enabled: number | boolean }>(
-    `SELECT enabled FROM face_search_settings WHERE event_id = $1`,
-    [job.event_id],
-  );
-  if (!setting || !Boolean(setting.enabled)) return;
-
-  const asset = await appCtx.db.get<{ storage_object_id: string; deleted_at: string | null }>(
-    `SELECT storage_object_id, deleted_at FROM photo_assets WHERE id = $1`,
-    [job.photo_asset_id],
-  );
-  if (!asset || asset.deleted_at) return;
-
-  const buf = await appCtx.storage.getObjectBuffer(job.photographer_id, asset.storage_object_id);
-  const faces = await appCtx.face.extractFaces(buf, `${job.photo_asset_id}.jpg`);
-
-  await appCtx.db.run(`DELETE FROM face_index_records WHERE photo_asset_id = $1`, [job.photo_asset_id]);
-  const now = new Date().toISOString();
-  for (const face of faces) {
-    await appCtx.db.run(
-      `INSERT INTO face_index_records
-         (id, event_id, photo_asset_id, provider, embedding_json, bbox_json, status, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)`,
-      [
-        crypto.randomUUID(),
-        job.event_id,
-        job.photo_asset_id,
-        appCtx.face.providerName,
-        JSON.stringify(face.embedding),
-        JSON.stringify(face.bbox),
-        now,
-      ],
-    );
-  }
+  await indexSinglePhotoFaces(appCtx, {
+    eventId: job.event_id,
+    photoAssetId: job.photo_asset_id,
+    photographerId: job.photographer_id,
+  });
 }
 
 async function handleZipExport(appCtx: AppContext, job: JobRow): Promise<Record<string, unknown>> {

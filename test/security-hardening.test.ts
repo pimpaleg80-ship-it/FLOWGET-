@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import sharp from 'sharp';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import type { AppContext } from '../src/context.ts';
+import type { ExtractedFace, FaceCandidateInput, FaceMatchResult, FaceSearchProvider } from '../src/ports/face-search.ts';
 import { timingSafeEqualString } from '../src/security/crypto.ts';
 
 describe('FLUXGET Production Security Hardening', () => {
@@ -333,6 +335,99 @@ describe('FLUXGET Production Security Hardening', () => {
     } finally {
       if (prevCron === undefined) delete process.env.CRON_SECRET;
       else process.env.CRON_SECRET = prevCron;
+    }
+  });
+
+  it('lazily indexes unindexed album photos on public face-search and forwards embeddings', async () => {
+    const pub = await app.request('/api/albums', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${custAToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Lazy Face Album', event_type: 'wedding', event_date: '2026-12-29', access_mode: 'public' }),
+    });
+    assert.equal(pub.status, 201);
+    const aid = ((await pub.json()) as { data: { album: { id: string } } }).data.album.id;
+    await app.request(`/api/albums/${aid}/publish`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${custAToken}` },
+    });
+    const qr = await app.request(`/api/albums/${aid}/qr`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${custAToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ regenerate: false }),
+    });
+    const shareToken = ((await qr.json()) as { data: { qr_url: string } }).data.qr_url.split('/').pop() || '';
+    await ctx.db.run(`UPDATE events SET upload_enabled = 1 WHERE id = $1`, [aid]);
+
+    const jpgBuf = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 180, g: 120, b: 100 } } })
+      .jpeg()
+      .toBuffer();
+
+    const uploadForm = new FormData();
+    uploadForm.append('file', new Blob([new Uint8Array(jpgBuf)], { type: 'image/jpeg' }), 'guest-photo.jpg');
+    const upRes = await app.request(`/api/public/albums/${shareToken}/upload`, {
+      method: 'POST',
+      body: uploadForm,
+    });
+    assert.equal(upRes.status, 201);
+    const photoId = ((await upRes.json()) as { data: { photo_asset_id: string } }).data.photo_asset_id;
+
+    // Simulate face search enabled after photos were already uploaded (no face_index_records rows yet).
+    const now = new Date().toISOString();
+    await ctx.db.run(
+      `INSERT INTO face_search_settings (event_id, enabled, provider, consent_text_version, purge_requested_at, updated_at)
+       VALUES ($1, 1, 'python_local', 'v1', NULL, $2)
+       ON CONFLICT (event_id) DO UPDATE SET enabled = 1, updated_at = $2`,
+      [aid, now],
+    );
+
+    let extractCalls = 0;
+    let capturedCandidates: FaceCandidateInput[] = [];
+    const prevFace = ctx.face;
+    const spyFace: FaceSearchProvider = {
+      providerName: 'python_local',
+      async health() {
+        return { ok: true, modelsReady: true };
+      },
+      async extractFaces(_buf: Buffer): Promise<ExtractedFace[]> {
+        extractCalls += 1;
+        return [{ bbox: [4, 4, 24, 24], detScore: 0.99, embedding: [0.85, 0.15, 0.0] }];
+      },
+      async searchSelfie(
+        _selfie: Buffer,
+        candidates: FaceCandidateInput[],
+      ): Promise<{ selfieFacesDetected: number; matches: FaceMatchResult[] }> {
+        capturedCandidates = candidates;
+        return {
+          selfieFacesDetected: 1,
+          matches: candidates.map((c) => ({ photo_asset_id: c.photo_asset_id, confidence: 0.91, bbox: c.bbox })),
+        };
+      },
+    };
+
+    ctx.face = spyFace;
+    try {
+      const selfieForm = new FormData();
+      selfieForm.append('consent_accepted', 'true');
+      selfieForm.append('consent_version', 'v1');
+      selfieForm.append('selfie', new Blob([new Uint8Array(jpgBuf)], { type: 'image/jpeg' }), 'selfie.jpg');
+
+      const searchRes = await app.request(`/api/public/albums/${shareToken}/face-search`, {
+        method: 'POST',
+        body: selfieForm,
+      });
+      assert.equal(searchRes.status, 200);
+      const body = (await searchRes.json()) as {
+        ok: boolean;
+        data: { selfie_faces_detected: number; matches: Array<{ photo_id: string; confidence: number }> };
+      };
+      assert.equal(extractCalls, 1);
+      assert.equal(capturedCandidates.length, 1);
+      assert.equal(capturedCandidates[0].photo_asset_id, photoId);
+      assert.equal(body.data.selfie_faces_detected, 1);
+      assert.equal(body.data.matches.length, 1);
+      assert.equal(body.data.matches[0].photo_id, photoId);
+    } finally {
+      ctx.face = prevFace;
     }
   });
 });

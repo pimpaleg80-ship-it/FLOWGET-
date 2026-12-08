@@ -158,7 +158,8 @@ export async function createApp(
   });
 
   app.get('/health', async (c) => {
-    const faceHealth = await ctx.face.health();
+    const warm = c.req.query('warm') === '1' || c.req.query('warm') === 'true';
+    const faceHealth = await ctx.face.health(warm);
     return c.json({
       ok: true,
       mode: {

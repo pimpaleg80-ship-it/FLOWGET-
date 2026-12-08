@@ -7,7 +7,10 @@ import cv2
 import numpy as np
 
 
+from download_models import ensure_models
+
 DEFAULT_MODELS_DIR = Path(__file__).resolve().parent / "models"
+TMP_MODELS_DIR = Path("/tmp/face_models")
 YUNET_FILE = "face_detection_yunet_2023mar.onnx"
 SFACE_FILE = "face_recognition_sface_2021dec.onnx"
 # Official OpenCV SFace cosine threshold is 0.363; configurable via env.
@@ -33,8 +36,18 @@ class LocalFaceEngine:
         self._detector = None
         self._recognizer = None
 
+    def _has_weights(self, directory: Path) -> bool:
+        return (directory / YUNET_FILE).is_file() and (directory / SFACE_FILE).is_file()
+
+    def _active_models_dir(self) -> Path | None:
+        if self._has_weights(self.models_dir):
+            return self.models_dir
+        if self._has_weights(TMP_MODELS_DIR):
+            return TMP_MODELS_DIR
+        return None
+
     def models_available(self) -> bool:
-        return (self.models_dir / YUNET_FILE).is_file() and (self.models_dir / SFACE_FILE).is_file()
+        return self._active_models_dir() is not None
 
     def _ensure_loaded(self) -> None:
         if self._detector is not None and self._recognizer is not None:
@@ -42,11 +55,22 @@ class LocalFaceEngine:
         with self._lock:
             if self._detector is not None and self._recognizer is not None:
                 return
-            yunet_path = self.models_dir / YUNET_FILE
-            sface_path = self.models_dir / SFACE_FILE
+            active_dir = self._active_models_dir()
+            if active_dir is None:
+                target_dir = TMP_MODELS_DIR if os.getenv("VERCEL") == "1" else self.models_dir
+                try:
+                    ensure_models(target_dir)
+                    active_dir = target_dir
+                except Exception as exc:
+                    raise ModelsNotReadyError(
+                        f"Missing ONNX models in {target_dir} and auto-download failed: {exc}"
+                    ) from exc
+
+            yunet_path = active_dir / YUNET_FILE
+            sface_path = active_dir / SFACE_FILE
             if not yunet_path.is_file() or not sface_path.is_file():
                 raise ModelsNotReadyError(
-                    f"Missing ONNX models in {self.models_dir}. Run `python download_models.py` first."
+                    f"Missing ONNX models in {active_dir}. Run `python download_models.py` first."
                 )
             self._detector = cv2.FaceDetectorYN.create(str(yunet_path), "", (320, 320), 0.65, 0.3, 5000)
             self._recognizer = cv2.FaceRecognizerSF.create(str(sface_path), "")

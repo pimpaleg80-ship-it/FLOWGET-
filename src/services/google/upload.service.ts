@@ -9,6 +9,7 @@ import {
 } from '../../security/magic-bytes.ts';
 import { AlbumService } from '../albums/album.service.ts';
 import { EntitlementError, PlansService } from '../billing/plans.service.ts';
+import { indexSinglePhotoFaces } from '../face/face-index.service.ts';
 import { ImageJobService } from '../images/image-job.service.ts';
 import { decryptCredential, encryptCredential } from '../security/encryption.service.ts';
 import { sha256Hex } from '../security/token-hash.service.ts';
@@ -445,12 +446,20 @@ export class UploadService {
         [session.event_id],
       );
       if (fsSetting && Boolean(fsSetting.enabled)) {
-        await enqueueJob(this.ctx.db, {
-          eventId: session.event_id,
-          photoAssetId: photoId,
-          photographerId,
-          jobType: 'face_index',
-        });
+        try {
+          await indexSinglePhotoFaces(this.ctx, {
+            eventId: session.event_id,
+            photoAssetId: photoId,
+            photographerId,
+          });
+        } catch {
+          await enqueueJob(this.ctx.db, {
+            eventId: session.event_id,
+            photoAssetId: photoId,
+            photographerId,
+            jobType: 'face_index',
+          });
+        }
       }
     }
 

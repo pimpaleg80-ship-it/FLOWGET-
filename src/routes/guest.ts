@@ -8,6 +8,7 @@ import { getClientIp, type AppContext } from '../context.ts';
 import { authenticateGuestSession } from '../middleware/auth.ts';
 import { ALLOWED_IMAGE_MIMES, detectImageMime } from '../security/magic-bytes.ts';
 import { AlbumAccessService } from '../services/albums/album-access.service.ts';
+import { indexEventUnindexedPhotos } from '../services/face/face-index.service.ts';
 import { MediaService } from '../services/google/media.service.ts';
 import { GUEST_COOKIE_NAME, isHttpsRequest } from '../services/security/encryption.service.ts';
 import { hashSecret, sha256Hex, verifySecret } from '../services/security/token-hash.service.ts';
@@ -369,6 +370,8 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
     if (!detected || !ALLOWED_IMAGE_MIMES.has(detected)) {
       return c.json({ ok: false, error: { code: 'INVALID_IMAGE', message: 'Unsupported selfie image format' } }, 415);
     }
+
+    await indexEventUnindexedPhotos(appCtx, guest.eventId, 10).catch(() => 0);
 
     const rows = await appCtx.db.query<{
       photo_asset_id: string;

@@ -19,6 +19,9 @@ export type GuestAnimId = 'none' | 'fade' | 'slide' | 'cinematic' | 'frames' | '
 export type GuestFontId = 'serif' | 'classic' | 'sans';
 export type GuestGalleryLayoutId = 'grid' | 'masonry' | 'editorial' | 'featured';
 export type BrandingPositionId = 'tl' | 'tc' | 'bc';
+export type ImageSpacingId = 'compact' | 'comfortable' | 'spacious';
+export type ImageRadiusId = 'sharp' | 'rounded' | 'soft';
+export type HeaderAlignId = 'center' | 'left';
 
 export interface GuestExperienceDesign {
   template: CoverTemplateId;
@@ -37,6 +40,9 @@ export interface GuestExperienceDesign {
   studio_name: string;
   branding_position: BrandingPositionId;
   watermark_enabled: boolean;
+  image_spacing?: ImageSpacingId;
+  image_radius?: ImageRadiusId;
+  header_align?: HeaderAlignId;
   updated_at?: string;
 }
 

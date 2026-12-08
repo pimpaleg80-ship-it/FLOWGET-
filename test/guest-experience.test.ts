@@ -266,4 +266,155 @@ describe('FLUXGET Guest Experience Tier Enforcement, Security & QR Stability', (
     };
     assert.equal(pubData.data.album.guest_design?.template, 'cinematic');
   });
+
+  it('persists per-album layouts independently across uploads, renames, legacy defaults, and safe downgrade', async () => {
+    // 1. Legacy/new album without guest_design_json defaults to classic + grid
+    const secondCreate = await app.request('/api/albums', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Reception Evening',
+        event_type: 'wedding',
+        event_date: '2026-12-15',
+        access_mode: 'public',
+      }),
+    });
+    assert.equal(secondCreate.status, 201);
+    const secondAlbum = ((await secondCreate.json()) as {
+      data: { album: { id: string; qr_url: string; guest_design: typeof DEFAULT_GUEST_DESIGN } };
+    }).data.album;
+    assert.equal(secondAlbum.guest_design.template, 'classic');
+    assert.equal(secondAlbum.guest_design.gallery_layout, 'grid');
+    const secondQr = await app.request(`/api/albums/${secondAlbum.id}/qr`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${premiumUser.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ regenerate: false }),
+    });
+    const secondShareToken = (((await secondQr.json()) as { data: { qr_url: string } }).data.qr_url).split('/').pop() || '';
+
+    // 2. Assign different layouts + spacing/radius/alignment to two albums owned by same photographer
+    const saveFirst = await app.request(`/api/albums/${premiumUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...DEFAULT_GUEST_DESIGN,
+        template: 'editorial',
+        theme: 'midnight',
+        gallery_layout: 'masonry',
+        image_spacing: 'spacious',
+        image_radius: 'sharp',
+        header_align: 'left',
+        watermark_enabled: true,
+        studio_name: 'Lumiere Studio',
+      }),
+    });
+    assert.equal(saveFirst.status, 200);
+
+    const saveSecond = await app.request(`/api/albums/${secondAlbum.id}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...DEFAULT_GUEST_DESIGN,
+        template: 'split',
+        theme: 'ivory',
+        gallery_layout: 'featured',
+        image_spacing: 'compact',
+        image_radius: 'soft',
+        header_align: 'center',
+      }),
+    });
+    assert.equal(saveSecond.status, 200);
+
+    // 3. Upload a photo and rename first album -> guest_design + QR URL stay unchanged
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2d8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    const form = new FormData();
+    form.append('file', new Blob([tinyPng], { type: 'image/png' }), 'ceremony.png');
+    const upRes = await app.request(`/api/albums/${premiumUser.albumId}/upload`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${premiumUser.token}` },
+      body: form,
+    });
+    assert.equal(upRes.status, 201);
+
+    const renameRes = await app.request(`/api/albums/${premiumUser.albumId}`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Wedding Reception Updated', status: 'published' }),
+    });
+    assert.equal(renameRes.status, 200);
+
+    const pubFirst = await app.request(`/api/public/albums/${premiumUser.shareToken}`);
+    assert.equal(pubFirst.status, 200);
+    const firstJson = (await pubFirst.json()) as {
+      data: {
+        album: {
+          title: string;
+          guest_design: typeof DEFAULT_GUEST_DESIGN;
+        };
+      };
+    };
+    assert.equal(firstJson.data.album.title, 'Wedding Reception Updated');
+    assert.equal(firstJson.data.album.guest_design.gallery_layout, 'masonry');
+    assert.equal(firstJson.data.album.guest_design.image_spacing, 'spacious');
+    assert.equal(firstJson.data.album.guest_design.image_radius, 'sharp');
+    assert.equal(firstJson.data.album.guest_design.header_align, 'left');
+    assert.equal(firstJson.data.album.guest_design.watermark_enabled, true);
+
+    const pubSecond = await app.request(`/api/public/albums/${secondShareToken}`);
+    assert.equal(pubSecond.status, 200);
+    const secondJson = (await pubSecond.json()) as {
+      data: { album: { guest_design: typeof DEFAULT_GUEST_DESIGN } };
+    };
+    assert.equal(secondJson.data.album.guest_design.gallery_layout, 'featured');
+    assert.equal(secondJson.data.album.guest_design.image_spacing, 'compact');
+    assert.equal(secondJson.data.album.guest_design.image_radius, 'soft');
+
+    // 4. Downgrade photographer from Premium to Mini -> preserves existing saved design on public route, blocks new locked layout change
+    const phRow = await ctx.db.get<{ id: string }>(
+      `SELECT ph.id FROM photographers ph JOIN profiles pr ON pr.id = ph.profile_id WHERE pr.email = $1`,
+      ['premium@fluxget.test'],
+    );
+    const miniPlan = await ctx.db.get<{ id: string }>(`SELECT id FROM plans WHERE slug = 'mini-monthly'`);
+    assert.ok(phRow && miniPlan);
+    await ctx.db.run(
+      `UPDATE subscriptions SET plan_id = $1 WHERE photographer_id = $2`,
+      [miniPlan.id, phRow.id],
+    );
+
+    const blockedAfterDowngrade = await app.request(`/api/albums/${premiumUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${premiumUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...firstJson.data.album.guest_design,
+        gallery_layout: 'editorial',
+      }),
+    });
+    assert.equal(blockedAfterDowngrade.status, 403);
+
+    // Existing saved masonry layout still renders cleanly for guests without being destroyed
+    const stillMasonryRes = await app.request(`/api/public/albums/${premiumUser.shareToken}`);
+    assert.equal(stillMasonryRes.status, 200);
+    const stillMasonry = (await stillMasonryRes.json()) as {
+      data: { album: { guest_design: typeof DEFAULT_GUEST_DESIGN } };
+    };
+    assert.equal(stillMasonry.data.album.guest_design.gallery_layout, 'masonry');
+  });
 });

@@ -18,6 +18,9 @@ export type GuestAnimId = 'none' | 'fade' | 'slide' | 'cinematic' | 'frames' | '
 export type GuestFontId = 'serif' | 'classic' | 'sans';
 export type GuestGalleryLayoutId = 'grid' | 'masonry' | 'editorial' | 'featured';
 export type BrandingPositionId = 'tl' | 'tc' | 'bc';
+export type ImageSpacingId = 'compact' | 'comfortable' | 'spacious';
+export type ImageRadiusId = 'sharp' | 'rounded' | 'soft';
+export type HeaderAlignId = 'center' | 'left';
 
 export interface GuestExperienceDesign {
   template: CoverTemplateId;
@@ -36,6 +39,9 @@ export interface GuestExperienceDesign {
   studio_name: string;
   branding_position: BrandingPositionId;
   watermark_enabled: boolean;
+  image_spacing?: ImageSpacingId;
+  image_radius?: ImageRadiusId;
+  header_align?: HeaderAlignId;
   updated_at?: string;
 }
 
@@ -56,6 +62,9 @@ export const DEFAULT_GUEST_DESIGN: GuestExperienceDesign = {
   studio_name: '',
   branding_position: 'tc',
   watermark_enabled: false,
+  image_spacing: 'comfortable',
+  image_radius: 'rounded',
+  header_align: 'center',
 };
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -77,6 +86,9 @@ export const guestDesignSchema = z.object({
   studio_name: z.string().max(40),
   branding_position: z.enum(['tl', 'tc', 'bc']),
   watermark_enabled: z.boolean(),
+  image_spacing: z.enum(['compact', 'comfortable', 'spacious']).optional().default('comfortable'),
+  image_radius: z.enum(['sharp', 'rounded', 'soft']).optional().default('rounded'),
+  header_align: z.enum(['center', 'left']).optional().default('center'),
 });
 
 const TIER_RANK: Record<DesignTier, number> = {

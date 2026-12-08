@@ -3,8 +3,10 @@ import type { GuestExperienceDesign } from '../../../shared/types/studio.ts';
 import {
   GUEST_FONTS,
   onAccentColor,
+  resolveGalleryPresentation,
   resolveGuestThemeVars,
 } from '../../data/guestDesign.ts';
+import { GuestGalleryGrid } from './GuestGalleryGrid.tsx';
 
 export interface GuestPreviewPhoto {
   id: string;
@@ -193,49 +195,7 @@ export const GuestExperienceView: React.FC<GuestExperienceViewProps> = ({
             url: primaryImg,
             alt: `${title} photo ${idx + 1}`,
           }));
-    const wmAttr = design.watermark_enabled
-      ? { 'data-wm': design.studio_name.trim() || 'FLUXGET' }
-      : {};
-
-    const renderTile = (photo: GuestPreviewPhoto, extraClass = '') => (
-      <div key={photo.id} className={`fg-tile ${extraClass}`.trim()} {...wmAttr}>
-        {photo.url ? <img src={photo.url} alt={photo.alt || title} loading="lazy" /> : null}
-      </div>
-    );
-
-    let body: React.ReactNode;
-    if (design.gallery_layout === 'masonry') {
-      body = <div className="fg-lay-masonry">{tiles.map((t) => renderTile(t))}</div>;
-    } else if (design.gallery_layout === 'editorial') {
-      const chunks: React.ReactNode[] = [];
-      for (let i = 0; i < tiles.length; i += 3) {
-        const pair = tiles.slice(i, i + 2);
-        const wide = tiles[i + 2];
-        if (pair.length > 0) {
-          chunks.push(
-            <div key={`row-${i}`} className="fg-row">
-              {pair.map((t) => renderTile(t))}
-            </div>,
-          );
-        }
-        if (wide) {
-          chunks.push(renderTile(wide, 'fg-wide'));
-        }
-      }
-      body = <div className="fg-lay-editorial">{chunks}</div>;
-    } else if (design.gallery_layout === 'featured') {
-      const [hero, ...rest] = tiles;
-      body = (
-        <div className="fg-lay-featured">
-          {hero ? renderTile(hero, 'fg-hero') : null}
-          {rest.length > 0 ? (
-            <div className="fg-grid3">{rest.map((t) => renderTile(t))}</div>
-          ) : null}
-        </div>
-      );
-    } else {
-      body = <div className="fg-lay-grid">{tiles.map((t) => renderTile(t))}</div>;
-    }
+    const { headerAlign } = resolveGalleryPresentation(design);
 
     return (
       <div className="fg-g-view">
@@ -247,14 +207,39 @@ export const GuestExperienceView: React.FC<GuestExperienceViewProps> = ({
           ) : (
             <span />
           )}
-          <span>{design.studio_name.trim() || 'FLUXGET'}</span>
+          <span className="inline-flex items-center gap-2">
+            {logoImageUrl ? (
+              <img src={logoImageUrl} alt="" className="h-5 w-auto max-w-[70px] object-contain" />
+            ) : null}
+            <span>{design.studio_name.trim() || 'FLUXGET'}</span>
+          </span>
         </div>
-        <div className="fg-gal-head">
+        <div className={`fg-gal-head ${headerAlign === 'left' ? 'align-left' : ''}`.trim()}>
           <h1 className="fg-title">{title}</h1>
           {formattedDate ? <p>{formattedDate}</p> : null}
+          {design.welcome_heading.trim() ? (
+            <p className="mt-2 !text-[15px] !normal-case !tracking-normal !opacity-90" style={{ fontFamily: 'var(--tf)' }}>
+              {design.welcome_heading.trim()}
+            </p>
+          ) : null}
+          {design.welcome_description.trim() ? (
+            <p className="mt-1 !text-[12px] !normal-case !tracking-normal !opacity-70">
+              {design.welcome_description.trim()}
+            </p>
+          ) : null}
           <div className="fg-rule" />
         </div>
-        <div className="fg-gal-body">{body}</div>
+        <div className="fg-gal-body">
+          <GuestGalleryGrid
+            design={design}
+            albumTitle={title}
+            items={tiles.map((t) => ({
+              id: t.id,
+              url: t.url || null,
+              alt: t.alt || title,
+            }))}
+          />
+        </div>
         <p className="fg-powered">Powered by FLUXGET</p>
       </div>
     );

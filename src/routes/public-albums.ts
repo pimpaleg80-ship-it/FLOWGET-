@@ -159,17 +159,18 @@ export function createPublicAlbumRoutes(appCtx: AppContext): Hono {
 
     const rawDesign = parseGuestDesignJson(row.guest_design_json);
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const toPublicMediaUrl = (ref: string | null) => {
+    const toPublicMediaUrl = (ref: string | null, size: 'thumb' | 'medium' = 'thumb') => {
       if (!ref) return null;
       if (uuidRe.test(ref)) {
-        return `/api/public/albums/${encodeURIComponent(rawToken)}/media/${encodeURIComponent(ref)}/thumbnail`;
+        const qs = size === 'medium' ? '?size=medium' : '';
+        return `/api/public/albums/${encodeURIComponent(rawToken)}/media/${encodeURIComponent(ref)}/thumbnail${qs}`;
       }
       return ref;
     };
     const guestDesign = {
       ...rawDesign,
-      cover_image_reference: toPublicMediaUrl(rawDesign.cover_image_reference),
-      photographer_logo_reference: toPublicMediaUrl(rawDesign.photographer_logo_reference),
+      cover_image_reference: toPublicMediaUrl(rawDesign.cover_image_reference, 'medium'),
+      photographer_logo_reference: toPublicMediaUrl(rawDesign.photographer_logo_reference, 'thumb'),
     };
 
     return c.json({

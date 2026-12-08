@@ -26,7 +26,12 @@ import { GuestExperienceView } from '../components/guest-experience/GuestExperie
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
 import { PhotoDeleteDialog, type PhotoDeleteMode } from '../components/PhotoDeleteDialog.tsx';
 import { StudioHeader } from '../components/StudioHeader.tsx';
-import { DEFAULT_GUEST_DESIGN, TIER_LABEL } from '../data/guestDesign.ts';
+import {
+  COVER_TEMPLATES,
+  DEFAULT_GUEST_DESIGN,
+  GUEST_LAYOUTS,
+  TIER_LABEL,
+} from '../data/guestDesign.ts';
 import { useStudioAuth } from '../hooks/useStudioAuth.ts';
 import * as billingService from '../services/billingService.ts';
 import type { EventMemberDto, StudioEntitlement } from '../services/billingService.ts';
@@ -984,7 +989,10 @@ export function StudioPage() {
                       onClick={() => setGuestDesignerOpen(true)}
                     >
                       <Sparkles size={14} aria-hidden="true" />
-                      Customize Guest View
+                      <span>Gallery Design</span>
+                      <span className="hidden rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold sm:inline">
+                        {GUEST_LAYOUTS[activeEvent.guest_design?.gallery_layout ?? 'grid'].name} · {COVER_TEMPLATES[activeEvent.guest_design?.template ?? 'classic'].name}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -1365,13 +1373,13 @@ export function StudioPage() {
               {(() => {
                 const d = { ...DEFAULT_GUEST_DESIGN, ...(activeEvent.guest_design ?? {}) };
                 const images = mediaItems.filter((m) => m.media_type === 'image');
-                const resolveUrl = (ref: string | null | undefined): string | null => {
+                const resolveUrl = (ref: string | null | undefined, size: 'thumb' | 'medium' = 'medium'): string | null => {
                   if (!ref) return null;
                   if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('/')) {
                     return ref;
                   }
                   const match = mediaItems.find((m) => m.id === ref);
-                  return match ? match.preview_url || match.thumbnail_url : null;
+                  return match ? match.preview_url || match.thumbnail_url : `/api/albums/${activeEvent.id}/media/${encodeURIComponent(ref)}/thumbnail?size=${size}`;
                 };
                 return (
                   <GuestExperienceView
@@ -1379,13 +1387,13 @@ export function StudioPage() {
                     albumTitle={activeEvent.name}
                     eventDate={activeEvent.event_date}
                     coverImageUrl={
-                      resolveUrl(d.cover_image_reference) ||
+                      resolveUrl(d.cover_image_reference, 'medium') ||
                       activeEvent.cover_thumbnail_url ||
                       images[0]?.preview_url ||
                       images[0]?.thumbnail_url ||
                       null
                     }
-                    logoImageUrl={resolveUrl(d.photographer_logo_reference)}
+                    logoImageUrl={resolveUrl(d.photographer_logo_reference, 'thumb')}
                     previewPhotos={images.slice(0, 12).map((m) => ({
                       id: m.id,
                       url: m.preview_url || m.thumbnail_url,

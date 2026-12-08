@@ -7,6 +7,9 @@ import type {
   GuestFontId,
   GuestGalleryLayoutId,
   GuestThemeId,
+  HeaderAlignId,
+  ImageRadiusId,
+  ImageSpacingId,
 } from '../../shared/types/studio.ts';
 import type { StudioEntitlement } from '../services/billingService.ts';
 
@@ -41,7 +44,38 @@ export const DEFAULT_GUEST_DESIGN: GuestExperienceDesign = {
   studio_name: '',
   branding_position: 'tc',
   watermark_enabled: false,
+  image_spacing: 'comfortable',
+  image_radius: 'rounded',
+  header_align: 'center',
 };
+
+export const IMAGE_SPACINGS: Record<ImageSpacingId, { label: string; gapPx: number }> = {
+  compact: { label: 'Compact', gapPx: 6 },
+  comfortable: { label: 'Balanced', gapPx: 12 },
+  spacious: { label: 'Airy', gapPx: 20 },
+};
+
+export const IMAGE_RADII: Record<ImageRadiusId, { label: string; radiusPx: number }> = {
+  sharp: { label: 'Sharp', radiusPx: 2 },
+  rounded: { label: 'Rounded', radiusPx: 10 },
+  soft: { label: 'Soft', radiusPx: 18 },
+};
+
+export const HEADER_ALIGNS: Record<HeaderAlignId, string> = {
+  center: 'Centered',
+  left: 'Left aligned',
+};
+
+export function resolveGalleryPresentation(design: GuestExperienceDesign) {
+  const spacing = IMAGE_SPACINGS[design.image_spacing ?? 'comfortable'] ?? IMAGE_SPACINGS.comfortable;
+  const radius = IMAGE_RADII[design.image_radius ?? 'rounded'] ?? IMAGE_RADII.rounded;
+  const headerAlign: HeaderAlignId = design.header_align === 'left' ? 'left' : 'center';
+  return {
+    gapPx: spacing.gapPx,
+    radiusPx: radius.radiusPx,
+    headerAlign,
+  };
+}
 
 export const GUEST_THEMES: Record<
   Exclude<GuestThemeId, 'custom'>,

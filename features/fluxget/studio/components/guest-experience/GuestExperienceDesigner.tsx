@@ -8,6 +8,9 @@ import type {
   GuestFontId,
   GuestGalleryLayoutId,
   GuestThemeId,
+  HeaderAlignId,
+  ImageRadiusId,
+  ImageSpacingId,
   StudioEvent,
   StudioMediaItem,
   StudioSession,
@@ -23,17 +26,67 @@ import {
   GUEST_FONTS,
   GUEST_LAYOUTS,
   GUEST_THEMES,
+  HEADER_ALIGNS,
+  IMAGE_RADII,
+  IMAGE_SPACINGS,
   resolveUserDesignTier,
   TIER_LABEL,
 } from '../../data/guestDesign.ts';
 import {
   listEventPhotos,
+  publishStudioEvent,
   updateAlbumGuestDesign,
   uploadStudioMedia,
 } from '../../services/studioService.ts';
+import { toFriendlyErrorMessage } from '../../../shared/utils/errorMessage.ts';
 import { GuestExperienceView } from './GuestExperienceView.tsx';
 
 type DesignerTab = 'cover' | 'style' | 'animation' | 'gallery' | 'branding';
+
+const LAYOUT_THUMBNAILS: Record<GuestGalleryLayoutId, React.ReactNode> = {
+  grid: (
+    <div className="grid grid-cols-3 gap-1 p-1.5" aria-hidden="true">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <span key={i} className="aspect-[3/4] rounded-[3px] bg-[#890D32]/25" />
+      ))}
+    </div>
+  ),
+  masonry: (
+    <div className="grid grid-cols-3 items-start gap-1 p-1.5" aria-hidden="true">
+      <div className="grid gap-1">
+        <span className="h-5 rounded-[3px] bg-[#890D32]/25" />
+        <span className="h-3.5 rounded-[3px] bg-[#890D32]/20" />
+      </div>
+      <div className="grid gap-1">
+        <span className="h-3.5 rounded-[3px] bg-[#890D32]/20" />
+        <span className="h-5 rounded-[3px] bg-[#890D32]/25" />
+      </div>
+      <div className="grid gap-1">
+        <span className="h-4 rounded-[3px] bg-[#890D32]/25" />
+        <span className="h-4.5 rounded-[3px] bg-[#890D32]/20" />
+      </div>
+    </div>
+  ),
+  editorial: (
+    <div className="grid gap-1 p-1.5" aria-hidden="true">
+      <div className="grid grid-cols-2 gap-1">
+        <span className="h-4 rounded-[3px] bg-[#890D32]/25" />
+        <span className="h-4 rounded-[3px] bg-[#890D32]/25" />
+      </div>
+      <span className="h-4 w-full rounded-[3px] bg-[#890D32]/35" />
+    </div>
+  ),
+  featured: (
+    <div className="grid gap-1 p-1.5" aria-hidden="true">
+      <span className="h-4.5 w-full rounded-[3px] bg-[#890D32]/35" />
+      <div className="grid grid-cols-3 gap-1">
+        <span className="h-3.5 rounded-[3px] bg-[#890D32]/20" />
+        <span className="h-3.5 rounded-[3px] bg-[#890D32]/20" />
+        <span className="h-3.5 rounded-[3px] bg-[#890D32]/20" />
+      </div>
+    </div>
+  ),
+};
 
 interface GuestExperienceDesignerProps {
   session: StudioSession;
@@ -87,6 +140,7 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
   const photos = localPhotos ?? initialPhotos;
   const [activeTab, setActiveTab] = useState<DesignerTab>('cover');
   const [previewMode, setPreviewMode] = useState<'cover' | 'gallery' | 'expired'>('cover');
+  const [previewViewport, setPreviewViewport] = useState<'mobile' | 'desktop'>('mobile');
   const [animKey, setAnimKey] = useState(0);
   const [fullOpen, setFullOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -99,6 +153,23 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
   const [phoneScale, setPhoneScale] = useState(1);
 
   useEffect(() => {
+    if (initialPhotos.length > 0 || event.photo_count === 0) return;
+    let active = true;
+    void listEventPhotos(session, event.id)
+      .then((list) => {
+        if (active && list.length > 0) {
+          setLocalPhotos(list);
+          onPhotosChanged?.(list);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [session, event.id, event.photo_count, initialPhotos.length, onPhotosChanged]);
+
+  useEffect(() => {
+    if (previewViewport !== 'mobile') return;
     const el = phoneWrapRef.current;
     if (!el) return;
     const updateScale = () => {
@@ -109,30 +180,31 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [previewViewport]);
 
   const imagePhotos = useMemo(
     () => photos.filter((p) => p.media_type === 'image'),
     [photos],
   );
 
-  const resolveRefUrl = (ref: string | null | undefined): string | null => {
+  const resolveRefUrl = (ref: string | null | undefined, size: 'thumb' | 'medium' = 'medium'): string | null => {
     if (!ref) return null;
     if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('/')) {
       return ref;
     }
     const found = photos.find((p) => p.id === ref);
-    return found ? found.preview_url || found.thumbnail_url : null;
+    if (found) return found.preview_url || found.thumbnail_url;
+    return `/api/albums/${event.id}/media/${encodeURIComponent(ref)}/thumbnail?size=${size}`;
   };
 
   const coverImageUrl =
-    resolveRefUrl(design.cover_image_reference) ||
+    resolveRefUrl(design.cover_image_reference, 'medium') ||
     event.cover_thumbnail_url ||
     imagePhotos[0]?.preview_url ||
     imagePhotos[0]?.thumbnail_url ||
     null;
 
-  const logoImageUrl = resolveRefUrl(design.photographer_logo_reference);
+  const logoImageUrl = resolveRefUrl(design.photographer_logo_reference, 'thumb');
 
   const previewPhotos = useMemo(
     () =>
@@ -200,19 +272,34 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (andPublish = false) => {
     setSaving(true);
     setErrorMsg(null);
     try {
-      const updated = await updateAlbumGuestDesign(session, event.id, design);
+      let updated = await updateAlbumGuestDesign(session, event.id, design);
+      if (andPublish && updated.status === 'draft') {
+        await publishStudioEvent(session, event.id);
+        updated = { ...updated, status: 'published' };
+      }
       onSaved(updated);
-      setSavedToast('Guest experience saved! Your QR link stays unchanged.');
+      setSavedToast(
+        andPublish
+          ? 'Gallery design saved & album published!'
+          : 'Gallery design saved! Your QR link stays unchanged.',
+      );
       window.setTimeout(() => setSavedToast(null), 2800);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save design.');
+      setErrorMsg(toFriendlyErrorMessage(err, 'Failed to save gallery design. Please try again.'));
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDiscard = () => {
+    setNotice(null);
+    setErrorMsg(null);
+    setDesign({ ...DEFAULT_GUEST_DESIGN, ...(event.guest_design ?? {}) });
+    setAnimKey((k) => k + 1);
   };
 
   const handleReset = () => {
@@ -251,16 +338,16 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
             <span className="hidden h-5 w-px bg-[#F2DCE4] sm:block" />
             <div className="min-w-0 leading-tight">
               <p className="truncate text-sm font-extrabold text-[#890D32]">
-                Guest Experience &middot; {event.name}
+                Gallery Design &middot; {event.name}
               </p>
               <p className="hidden items-center gap-1 text-[11px] text-slate-500 sm:flex">
                 <LockIcon />
-                Your QR link never changes when you edit the design
+                Changes apply only to this album · QR links stay unchanged
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <span className="rounded-full border border-[#F2DCE4] bg-[#FCEEF2] px-3 py-1 text-xs font-bold text-[#890D32]">
               Plan: {TIER_LABEL[userTier]}
             </span>
@@ -276,7 +363,25 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
             <button
               type="button"
               disabled={saving}
-              onClick={() => void handleSave()}
+              onClick={handleDiscard}
+              className="hidden rounded-full border border-[#F2DCE4] bg-white px-3.5 py-2 text-xs font-bold text-slate-600 transition hover:bg-[#FCEEF2] sm:inline-flex"
+            >
+              Discard
+            </button>
+            {event.status === 'draft' && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave(true)}
+                className="rounded-full border border-[#890D32] bg-white px-3.5 py-2 text-xs font-bold text-[#890D32] transition hover:bg-[#FCEEF2] disabled:opacity-60 sm:px-4"
+              >
+                Save &amp; Publish
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave(false)}
               className="rounded-full bg-[#890D32] px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-[#6E0927] disabled:opacity-60 sm:px-5"
             >
               {saving ? 'Saving...' : 'Save design'}
@@ -698,40 +803,118 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
               ) : null}
 
               {activeTab === 'gallery' ? (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-extrabold text-[#890D32]">Gallery Layout</h3>
-                  <p className="text-xs text-slate-500">
-                    Choose how photos flow once guests tap Explore Gallery.
-                  </p>
-                  <div className="space-y-2 pt-1">
-                    {(Object.keys(GUEST_LAYOUTS) as GuestGalleryLayoutId[]).map((layoutId) => {
-                      const l = GUEST_LAYOUTS[layoutId];
-                      const locked = !canUseTier(userTier, l.need);
-                      const selected = design.gallery_layout === layoutId;
-                      return (
-                        <button
-                          key={layoutId}
-                          type="button"
-                          onClick={() => {
-                            updateField('gallery_layout', layoutId, l.need, l.name);
-                            if (canUseTier(userTier, l.need)) {
+                <div className="space-y-5">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#890D32]">Gallery Layout</h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Choose how uploaded photos appear in the guest gallery.
+                    </p>
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {(Object.keys(GUEST_LAYOUTS) as GuestGalleryLayoutId[]).map((layoutId) => {
+                        const l = GUEST_LAYOUTS[layoutId];
+                        const locked = !canUseTier(userTier, l.need);
+                        const selected = design.gallery_layout === layoutId;
+                        return (
+                          <button
+                            key={layoutId}
+                            type="button"
+                            onClick={() => {
+                              updateField('gallery_layout', layoutId, l.need, l.name);
+                              if (canUseTier(userTier, l.need)) {
+                                setPreviewMode('gallery');
+                              }
+                            }}
+                            className={`flex flex-col gap-2 rounded-2xl border p-3 text-left transition ${
+                              selected
+                                ? 'border-[#890D32] bg-[#FCEEF2]/60 ring-1 ring-[#890D32]'
+                                : 'border-[#F2DCE4] bg-white hover:border-[#890D32]/50'
+                            } ${locked ? 'opacity-75' : ''}`}
+                          >
+                            <div className="w-full overflow-hidden rounded-xl border border-[#F2DCE4] bg-[#FFF9FB]">
+                              {LAYOUT_THUMBNAILS[layoutId]}
+                            </div>
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-bold text-slate-900">{l.name}</p>
+                                <p className="text-[11px] text-slate-500">{l.desc}</p>
+                              </div>
+                              {renderTierBadge(l.need)}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3.5 border-t border-[#F2DCE4] pt-4">
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700">Photo Spacing</span>
+                      <div className="mt-1.5 grid grid-cols-3 gap-2">
+                        {(Object.keys(IMAGE_SPACINGS) as ImageSpacingId[]).map((spacingId) => (
+                          <button
+                            key={spacingId}
+                            type="button"
+                            onClick={() => {
+                              setDesign((prev) => ({ ...prev, image_spacing: spacingId }));
                               setPreviewMode('gallery');
-                            }
-                          }}
-                          className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition ${
-                            selected
-                              ? 'border-[#890D32] bg-[#FCEEF2]/60 ring-1 ring-[#890D32]'
-                              : 'border-[#F2DCE4] bg-white hover:border-[#890D32]/50'
-                          } ${locked ? 'opacity-75' : ''}`}
-                        >
-                          <div>
-                            <p className="text-xs font-bold text-slate-900">{l.name}</p>
-                            <p className="text-[11px] text-slate-500">{l.desc}</p>
-                          </div>
-                          {renderTierBadge(l.need)}
-                        </button>
-                      );
-                    })}
+                            }}
+                            className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                              (design.image_spacing ?? 'comfortable') === spacingId
+                                ? 'border-[#890D32] bg-[#FCEEF2] text-[#890D32]'
+                                : 'border-[#F2DCE4] bg-white text-slate-600'
+                            }`}
+                          >
+                            {IMAGE_SPACINGS[spacingId].label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700">Corner Style</span>
+                      <div className="mt-1.5 grid grid-cols-3 gap-2">
+                        {(Object.keys(IMAGE_RADII) as ImageRadiusId[]).map((radiusId) => (
+                          <button
+                            key={radiusId}
+                            type="button"
+                            onClick={() => {
+                              setDesign((prev) => ({ ...prev, image_radius: radiusId }));
+                              setPreviewMode('gallery');
+                            }}
+                            className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                              (design.image_radius ?? 'rounded') === radiusId
+                                ? 'border-[#890D32] bg-[#FCEEF2] text-[#890D32]'
+                                : 'border-[#F2DCE4] bg-white text-slate-600'
+                            }`}
+                          >
+                            {IMAGE_RADII[radiusId].label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700">Gallery Header Alignment</span>
+                      <div className="mt-1.5 grid grid-cols-2 gap-2">
+                        {(Object.keys(HEADER_ALIGNS) as HeaderAlignId[]).map((alignId) => (
+                          <button
+                            key={alignId}
+                            type="button"
+                            onClick={() => {
+                              setDesign((prev) => ({ ...prev, header_align: alignId }));
+                              setPreviewMode('gallery');
+                            }}
+                            className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                              (design.header_align ?? 'center') === alignId
+                                ? 'border-[#890D32] bg-[#FCEEF2] text-[#890D32]'
+                                : 'border-[#F2DCE4] bg-white text-slate-600'
+                            }`}
+                          >
+                            {HEADER_ALIGNS[alignId]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -918,6 +1101,31 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
                   Expired screen
                 </button>
 
+                <div className="inline-flex rounded-full border border-[#F2DCE4] bg-white p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewViewport('mobile')}
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                      previewViewport === 'mobile'
+                        ? 'bg-[#890D32] text-white'
+                        : 'text-[#890D32] hover:bg-[#FCEEF2]'
+                    }`}
+                  >
+                    Mobile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewViewport('desktop')}
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                      previewViewport === 'desktop'
+                        ? 'bg-[#890D32] text-white'
+                        : 'text-[#890D32] hover:bg-[#FCEEF2]'
+                    }`}
+                  >
+                    Desktop
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setFullOpen(true)}
@@ -927,31 +1135,48 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
                 </button>
               </div>
 
-              <div
-                ref={phoneWrapRef}
-                className="mx-auto w-full max-w-[390px]"
-                style={{ height: Math.round(800 * phoneScale) }}
-              >
+              {previewViewport === 'mobile' ? (
                 <div
-                  className="fg-gx-phone"
-                  style={{ transform: `scale(${phoneScale})` }}
+                  ref={phoneWrapRef}
+                  className="mx-auto w-full max-w-[390px]"
+                  style={{ height: Math.round(800 * phoneScale) }}
                 >
-                  <div className="fg-gx-phone-screen">
-                    <GuestExperienceView
-                      design={design}
-                      albumTitle={event.name}
-                      eventDate={event.event_date}
-                      coverImageUrl={coverImageUrl}
-                      logoImageUrl={logoImageUrl}
-                      previewPhotos={previewPhotos}
-                      mode={previewMode}
-                      animKey={animKey}
-                      onExploreGallery={() => setPreviewMode('gallery')}
-                      onBackToCover={() => setPreviewMode('cover')}
-                    />
+                  <div
+                    className="fg-gx-phone"
+                    style={{ transform: `scale(${phoneScale})` }}
+                  >
+                    <div className="fg-gx-phone-screen">
+                      <GuestExperienceView
+                        design={design}
+                        albumTitle={event.name}
+                        eventDate={event.event_date}
+                        coverImageUrl={coverImageUrl}
+                        logoImageUrl={logoImageUrl}
+                        previewPhotos={previewPhotos}
+                        mode={previewMode}
+                        animKey={animKey}
+                        onExploreGallery={() => setPreviewMode('gallery')}
+                        onBackToCover={() => setPreviewMode('cover')}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="fg-gx-desktop">
+                  <GuestExperienceView
+                    design={design}
+                    albumTitle={event.name}
+                    eventDate={event.event_date}
+                    coverImageUrl={coverImageUrl}
+                    logoImageUrl={logoImageUrl}
+                    previewPhotos={previewPhotos}
+                    mode={previewMode}
+                    animKey={animKey}
+                    onExploreGallery={() => setPreviewMode('gallery')}
+                    onBackToCover={() => setPreviewMode('cover')}
+                  />
+                </div>
+              )}
 
               <p className="mt-3 text-center text-xs text-slate-400">
                 Exactly what guests see after scanning the QR code.

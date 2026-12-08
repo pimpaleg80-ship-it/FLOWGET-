@@ -3,14 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import {
   Calendar,
   Camera,
-  Check,
   CheckSquare,
   Download,
-  Film,
-  Image as ImageIcon,
   Lock,
   MapPin,
-  Play,
   ScanFace,
   Search,
   ShieldAlert,
@@ -26,8 +22,15 @@ import {
 import { sizeOf } from '../../shared/utils/format.ts';
 import { FaceScanModal } from '../components/FaceScanModal.tsx';
 import { GuestExperienceView } from '../components/guest-experience/GuestExperienceView.tsx';
+import { GuestGalleryGrid } from '../components/guest-experience/GuestGalleryGrid.tsx';
 import { MediaLightboxModal } from '../components/MediaLightboxModal.tsx';
-import { DEFAULT_GUEST_DESIGN, resolveGuestThemeVars } from '../data/guestDesign.ts';
+import {
+  DEFAULT_GUEST_DESIGN,
+  GUEST_FONTS,
+  onAccentColor,
+  resolveGalleryPresentation,
+  resolveGuestThemeVars,
+} from '../data/guestDesign.ts';
 import * as publicAlbumService from '../services/publicAlbumService.ts';
 import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 import '../studio.css';
@@ -361,10 +364,13 @@ export function PublicAlbumPage() {
 
   const guestDesign = { ...DEFAULT_GUEST_DESIGN, ...(album.guest_design ?? {}) };
   const themeVars = resolveGuestThemeVars(guestDesign);
+  const fontCfg = GUEST_FONTS[guestDesign.font] ?? GUEST_FONTS.serif;
+  const { headerAlign } = resolveGalleryPresentation(guestDesign);
   const imageItems = items.filter((i) => i.media_type === 'image');
   const firstImageThumb = imageItems[0]?.preview_url || imageItems[0]?.thumbnail_url || null;
   const coverImageUrl = guestDesign.cover_image_reference || album.cover_thumbnail_url || firstImageThumb;
   const logoImageUrl = guestDesign.photographer_logo_reference || null;
+  const studioBrandName = guestDesign.studio_name.trim() || null;
 
   if (viewStage === 'cover') {
     return (
@@ -387,22 +393,27 @@ export function PublicAlbumPage() {
     );
   }
 
-  const galleryContainerClass =
-    guestDesign.gallery_layout === 'grid'
-      ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
-      : guestDesign.gallery_layout === 'featured'
-        ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4'
-        : guestDesign.gallery_layout === 'editorial'
-          ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
-          : 'columns-2 gap-2.5 space-y-2.5 sm:columns-3 md:columns-4 xl:columns-5';
-
   return (
     <div
-      className={`fg-studio min-h-screen overflow-x-hidden ${album.downloads_enabled && activeSelected.length > 0 ? 'pb-24 sm:pb-8' : ''}`}
+      className={`fg-studio fg-gal-page min-h-screen overflow-x-hidden ${album.downloads_enabled && activeSelected.length > 0 ? 'pb-24 sm:pb-8' : ''}`}
+      data-gallery-layout={guestDesign.gallery_layout}
       style={{
         backgroundColor: themeVars.bg,
         color: themeVars.text,
+        '--bg': themeVars.bg,
+        '--panel': themeVars.surface,
+        '--surface': themeVars.surface,
+        '--text': themeVars.text,
+        '--accent': themeVars.accent,
+        '--onAccent': onAccentColor(themeVars.accent),
         '--maroon': themeVars.accent,
+        '--maroon-d': themeVars.accent,
+        '--muted': `color-mix(in srgb, ${themeVars.text} 68%, transparent)`,
+        '--line': `color-mix(in srgb, ${themeVars.text} 16%, transparent)`,
+        '--blush': `color-mix(in srgb, ${themeVars.accent} 10%, ${themeVars.surface})`,
+        '--tf': fontCfg.family,
+        '--tw': String(fontCfg.weight),
+        '--ti': fontCfg.italic ? 'italic' : 'normal',
       } as React.CSSProperties}
     >
       <header
@@ -415,12 +426,37 @@ export function PublicAlbumPage() {
               type="button"
               onClick={() => setViewStage('cover')}
               className="fg-btn flex min-h-[40px] shrink-0 items-center !px-2.5 !py-1.5 !text-[12px] sm:!px-3"
+              style={{
+                background: 'var(--blush)',
+                color: 'var(--text)',
+                borderColor: 'var(--line)',
+              }}
             >
               &larr; Cover
             </button>
-            <Link to="/" className="fg-logo shrink-0">
-              FLUX<b>GET</b>
-            </Link>
+            {studioBrandName || logoImageUrl ? (
+              <span className="flex min-w-0 items-center gap-2">
+                {logoImageUrl && (
+                  <img
+                    src={logoImageUrl}
+                    alt={studioBrandName ?? 'Studio'}
+                    className="h-7 w-auto max-w-[100px] shrink-0 object-contain"
+                  />
+                )}
+                {studioBrandName && (
+                  <span
+                    className="truncate text-[14px] font-bold tracking-tight"
+                    style={{ fontFamily: fontCfg.family, color: 'var(--text)' }}
+                  >
+                    {studioBrandName}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <Link to="/" className="fg-logo shrink-0">
+                FLUX<b>GET</b>
+              </Link>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {album.upload_enabled && (
@@ -519,13 +555,31 @@ export function PublicAlbumPage() {
         </div>
       </header>
 
-      <main className="fg-wrap grid gap-5 py-5 sm:gap-6 sm:py-8">
-        <section className="grid gap-3 border-b pb-5" style={{ borderColor: '#EEE6E9' }}>
-          <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
-            <div className="min-w-0 flex-1">
-              <span className="fg-eyebrow !mb-1 capitalize">{album.event_type} album</span>
-              <h1 className="!m-0 break-words !text-[22px] sm:!text-[28px]">{album.title}</h1>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" style={{ color: 'var(--muted)' }}>
+      <main className="fg-wrap grid grid-cols-1 gap-5 py-5 sm:gap-6 sm:py-8 [&>*]:min-w-0">
+        <section
+          className={`grid gap-3 border-b pb-5 ${headerAlign === 'center' ? 'text-center' : 'text-left'}`}
+          style={{ borderColor: 'var(--line)' }}
+        >
+          <div className={`flex flex-wrap items-start gap-3 sm:gap-4 ${headerAlign === 'center' ? 'flex-col items-center' : 'justify-between'}`}>
+            <div className={`min-w-0 flex-1 ${headerAlign === 'center' ? 'max-w-2xl' : ''}`}>
+              <span className="fg-eyebrow !mb-1 capitalize" style={{ color: 'var(--accent)' }}>
+                {album.event_type} album
+              </span>
+              <h1
+                className="!m-0 break-words !text-[26px] sm:!text-[36px]"
+                style={{
+                  color: 'var(--text)',
+                  fontFamily: fontCfg.family,
+                  fontWeight: fontCfg.weight,
+                  fontStyle: fontCfg.italic ? 'italic' : 'normal',
+                }}
+              >
+                {album.title}
+              </h1>
+              <div
+                className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] ${headerAlign === 'center' ? 'justify-center' : ''}`}
+                style={{ color: 'var(--muted)' }}
+              >
                 <span className="inline-flex items-center gap-1">
                   <Calendar size={13} aria-hidden="true" />
                   {album.event_date}
@@ -541,11 +595,24 @@ export function PublicAlbumPage() {
                   {sizeOf(album.total_bytes / (1024 * 1024))})
                 </span>
               </div>
-              {album.description && (
-                <p className="mt-2 mb-0 text-[14px]" style={{ color: 'var(--muted)' }}>
-                  {album.description}
+              {guestDesign.welcome_heading.trim() && (
+                <p
+                  className="mt-3 mb-0 text-[18px] font-semibold"
+                  style={{ fontFamily: fontCfg.family, color: 'var(--text)' }}
+                >
+                  {guestDesign.welcome_heading.trim()}
                 </p>
               )}
+              {(guestDesign.welcome_description.trim() || album.description) && (
+                <p className="mt-1.5 mb-0 text-[14px]" style={{ color: 'var(--muted)' }}>
+                  {guestDesign.welcome_description.trim() || album.description}
+                </p>
+              )}
+              <div
+                className={`mt-4 h-[2px] w-10 ${headerAlign === 'center' ? 'mx-auto' : ''}`}
+                style={{ backgroundColor: 'var(--accent)' }}
+                aria-hidden="true"
+              />
             </div>
 
             {album.face_search_enabled && (
@@ -556,7 +623,7 @@ export function PublicAlbumPage() {
                   setSelfieOpen(true);
                 }}
                 className="fg-btn flex min-h-[44px] w-full items-center justify-center gap-2 !rounded-2xl !text-[13.5px] sm:w-auto"
-                style={{ background: 'var(--blush)', borderColor: 'var(--line)', color: 'var(--maroon)' }}
+                style={{ background: 'var(--blush)', borderColor: 'var(--line)', color: 'var(--accent)' }}
               >
                 <ScanFace size={16} aria-hidden="true" />
                 Scan face with camera to find your photos
@@ -689,98 +756,27 @@ export function PublicAlbumPage() {
             </div>
           ) : displayedItems.length > 0 ? (
             <>
-              <div className={galleryContainerClass}>
-                {displayedItems.map((item, idx) => {
+              <GuestGalleryGrid
+                design={guestDesign}
+                albumTitle={album.title}
+                interactive={true}
+                downloadsEnabled={album.downloads_enabled}
+                onOpenItem={(idx) => setLightboxIndex(idx)}
+                onToggleSelect={toggleSelect}
+                items={displayedItems.map((item) => {
                   const isVideo = item.media_type === 'video' || item.mime_type.startsWith('video/');
-                  const isSelected = selectedIds.has(item.id);
-                  const thumbSrc = item.thumbnail_url || item.preview_url;
-                  const featuredHeroClass =
-                    guestDesign.gallery_layout === 'featured' && idx === 0
-                      ? 'col-span-2 sm:col-span-2 sm:row-span-2'
-                      : guestDesign.gallery_layout === 'editorial' && idx % 3 === 2
-                        ? 'sm:col-span-2'
-                        : '';
-
-                  return (
-                    <article
-                      key={item.id}
-                      className={`group relative break-inside-avoid overflow-hidden rounded-2xl border bg-white ${featuredHeroClass}`.trim()}
-                      style={{
-                        borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
-                        borderWidth: isSelected ? '2px' : '1.5px',
-                      }}
-                    >
-                      <div
-                        className="relative cursor-pointer overflow-hidden"
-                        style={{ background: 'var(--blush)' }}
-                        onClick={() => setLightboxIndex(idx)}
-                      >
-                        {thumbSrc ? (
-                          <img
-                            src={thumbSrc}
-                            alt={item.original_filename}
-                            className="w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                            loading="lazy"
-                            onError={(e) => {
-                              if (e.currentTarget.dataset.retried !== '1' && item.content_url && !isVideo) {
-                                e.currentTarget.dataset.retried = '1';
-                                e.currentTarget.src = item.content_url;
-                              }
-                            }}
-                          />
-                        ) : (
-                          <div className="grid aspect-[4/3] place-items-center" style={{ color: 'var(--muted)' }}>
-                            {isVideo ? <Film size={24} aria-hidden="true" /> : <ImageIcon size={24} aria-hidden="true" />}
-                          </div>
-                        )}
-
-                        {isVideo && (
-                          <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                            <Play size={10} fill="currentColor" aria-hidden="true" />
-                            {formatDuration(item.video_duration_ms)}
-                          </span>
-                        )}
-
-                        {album.downloads_enabled && (
-                          <button
-                            type="button"
-                            aria-label={isSelected ? `Deselect ${item.original_filename}` : `Select ${item.original_filename}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleSelect(item.id);
-                            }}
-                            className="absolute left-2 top-2 !grid h-9 w-9 place-items-center !rounded-full !border !p-0 shadow-sm sm:h-8 sm:w-8"
-                            style={{
-                              background: isSelected ? 'var(--maroon)' : 'rgba(255,255,255,0.9)',
-                              borderColor: isSelected ? 'var(--maroon)' : 'var(--line)',
-                              color: isSelected ? '#ffffff' : 'var(--maroon)',
-                            }}
-                          >
-                            {isSelected ? <Check size={13} aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="truncate text-[12px] font-medium" style={{ color: 'var(--muted)' }}>
-                          {item.original_filename}
-                        </span>
-                        {album.downloads_enabled && (
-                          <a
-                            href={item.download_url}
-                            download={item.original_filename}
-                            aria-label={`Download ${item.original_filename}`}
-                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-[var(--blush)] sm:h-8 sm:w-8"
-                            style={{ color: 'var(--maroon)' }}
-                          >
-                            <Download size={13} aria-hidden="true" />
-                          </a>
-                        )}
-                      </div>
-                    </article>
-                  );
+                  return {
+                    id: item.id,
+                    url: item.preview_url || item.thumbnail_url || null,
+                    fallbackUrl: item.content_url,
+                    alt: item.original_filename,
+                    isVideo,
+                    durationLabel: isVideo ? formatDuration(item.video_duration_ms) : undefined,
+                    isSelected: selectedIds.has(item.id),
+                    downloadUrl: item.download_url,
+                  };
                 })}
-              </div>
+              />
 
               {hasMore && (
                 <div className="flex justify-center pt-2">
@@ -798,15 +794,19 @@ export function PublicAlbumPage() {
           ) : selfieFilterIds !== null ? (
             <div
               className="mx-auto grid max-w-md justify-items-center gap-3 rounded-2xl border p-8 text-center"
-              style={{ borderColor: 'var(--line)', background: '#fff' }}
+              style={{
+                borderColor: 'var(--line)',
+                background: themeVars.surface,
+                color: themeVars.text,
+              }}
             >
               <div
                 className="grid h-12 w-12 place-items-center rounded-full"
-                style={{ background: 'var(--blush)', color: 'var(--maroon)' }}
+                style={{ background: 'var(--blush)', color: 'var(--accent)' }}
               >
                 <ScanFace size={22} aria-hidden="true" />
               </div>
-              <div className="text-[15px] font-bold" style={{ color: '#24131b' }}>
+              <div className="text-[15px] font-bold" style={{ color: 'var(--text)' }}>
                 No matching photos found
               </div>
               <p className="m-0 text-[13px]" style={{ color: 'var(--muted)' }}>
@@ -843,8 +843,10 @@ export function PublicAlbumPage() {
 
       {album.downloads_enabled && activeSelected.length > 0 && (
         <div
-          className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2 rounded-2xl border bg-white/95 px-4 py-2.5 shadow-xl backdrop-blur-md sm:hidden"
+          className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 shadow-xl backdrop-blur-md sm:hidden"
           style={{
+            backgroundColor: themeVars.surface,
+            color: themeVars.text,
             borderColor: 'var(--line)',
             marginBottom: 'env(safe-area-inset-bottom, 0px)',
           }}

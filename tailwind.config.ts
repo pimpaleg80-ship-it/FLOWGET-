@@ -1,7 +1,7 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
-  content: ['./index.html', './web/**/*.{ts,tsx}', './features/**/*.{ts,tsx}'],
+  content: ['./index.html', './web/**/*.{ts,tsx}', './features/**/*.{ts,tsx}', './src/components/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
@@ -14,8 +14,16 @@ const config: Config = {
           line: '#F1D3DD',
         },
         flux: {
-          yellow: '#FFD60A',
+          maroon: '#78002E',
+          maroonDark: '#560020',
+          yellow: '#FACC15',
+          blush: '#FFF1F2',
         },
+      },
+      fontFamily: {
+        display: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
+        serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+        sans: ['Inter', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
         card: '0 1px 2px rgba(122,11,46,.06), 0 8px 24px -12px rgba(122,11,46,.18)',

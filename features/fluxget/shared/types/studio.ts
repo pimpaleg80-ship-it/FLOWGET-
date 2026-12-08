@@ -18,6 +18,23 @@ export type GuestThemeId = 'classic' | 'burgundy' | 'ivory' | 'midnight' | 'sage
 export type GuestAnimId = 'none' | 'fade' | 'slide' | 'cinematic' | 'frames' | 'editorial';
 export type GuestFontId = 'serif' | 'classic' | 'sans';
 export type GuestGalleryLayoutId = 'grid' | 'masonry' | 'editorial' | 'featured';
+export type GalleryTemplateSelectionId =
+  | 'classic-default'
+  | 'editorial-luxe'
+  | 'royal-wedding'
+  | 'modern-luxury'
+  | 'wedding-journal'
+  | 'cinematic-noir'
+  | 'fullscreen-immersion'
+  | 'velvet-frames'
+  | 'modern-masonry'
+  | 'bento-moments'
+  | 'soft-minimal'
+  | 'swiss-gallery'
+  | 'storyline'
+  | 'celebration'
+  | 'polaroid-memories'
+  | 'infinite-canvas';
 export type BrandingPositionId = 'tl' | 'tc' | 'bc';
 export type ImageSpacingId = 'compact' | 'comfortable' | 'spacious';
 export type ImageRadiusId = 'sharp' | 'rounded' | 'soft';
@@ -43,6 +60,7 @@ export interface GuestExperienceDesign {
   image_spacing?: ImageSpacingId;
   image_radius?: ImageRadiusId;
   header_align?: HeaderAlignId;
+  gallery_template?: GalleryTemplateSelectionId;
   updated_at?: string;
 }
 

@@ -21,6 +21,42 @@ export type BrandingPositionId = 'tl' | 'tc' | 'bc';
 export type ImageSpacingId = 'compact' | 'comfortable' | 'spacious';
 export type ImageRadiusId = 'sharp' | 'rounded' | 'soft';
 export type HeaderAlignId = 'center' | 'left';
+export type GalleryTemplateSelectionId =
+  | 'classic-default'
+  | 'editorial-luxe'
+  | 'royal-wedding'
+  | 'modern-luxury'
+  | 'wedding-journal'
+  | 'cinematic-noir'
+  | 'fullscreen-immersion'
+  | 'velvet-frames'
+  | 'modern-masonry'
+  | 'bento-moments'
+  | 'soft-minimal'
+  | 'swiss-gallery'
+  | 'storyline'
+  | 'celebration'
+  | 'polaroid-memories'
+  | 'infinite-canvas';
+
+export const GALLERY_TEMPLATE_IDS = [
+  'classic-default',
+  'editorial-luxe',
+  'royal-wedding',
+  'modern-luxury',
+  'wedding-journal',
+  'cinematic-noir',
+  'fullscreen-immersion',
+  'velvet-frames',
+  'modern-masonry',
+  'bento-moments',
+  'soft-minimal',
+  'swiss-gallery',
+  'storyline',
+  'celebration',
+  'polaroid-memories',
+  'infinite-canvas',
+] as const;
 
 export interface GuestExperienceDesign {
   template: CoverTemplateId;
@@ -42,6 +78,7 @@ export interface GuestExperienceDesign {
   image_spacing?: ImageSpacingId;
   image_radius?: ImageRadiusId;
   header_align?: HeaderAlignId;
+  gallery_template?: GalleryTemplateSelectionId;
   updated_at?: string;
 }
 
@@ -65,6 +102,7 @@ export const DEFAULT_GUEST_DESIGN: GuestExperienceDesign = {
   image_spacing: 'comfortable',
   image_radius: 'rounded',
   header_align: 'center',
+  gallery_template: 'classic-default',
 };
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -89,6 +127,7 @@ export const guestDesignSchema = z.object({
   image_spacing: z.enum(['compact', 'comfortable', 'spacious']).optional().default('comfortable'),
   image_radius: z.enum(['sharp', 'rounded', 'soft']).optional().default('rounded'),
   header_align: z.enum(['center', 'left']).optional().default('center'),
+  gallery_template: z.enum(GALLERY_TEMPLATE_IDS).optional().default('classic-default'),
 });
 
 const TIER_RANK: Record<DesignTier, number> = {
@@ -140,6 +179,28 @@ const LAYOUT_NEED: Record<GuestGalleryLayoutId, DesignTier> = {
   featured: 'premium',
 };
 
+export const GALLERY_TEMPLATE_NEED: Record<GalleryTemplateSelectionId, DesignTier> = {
+  'classic-default': 'mini',
+  // Mini / Trial starter collection
+  'soft-minimal': 'mini',
+  'modern-masonry': 'mini',
+  'swiss-gallery': 'mini',
+  celebration: 'mini',
+  // Standard collection
+  'modern-luxury': 'standard',
+  'wedding-journal': 'standard',
+  'fullscreen-immersion': 'standard',
+  'bento-moments': 'standard',
+  storyline: 'standard',
+  'polaroid-memories': 'standard',
+  // Premium flagship collection
+  'editorial-luxe': 'premium',
+  'royal-wedding': 'premium',
+  'cinematic-noir': 'premium',
+  'velvet-frames': 'premium',
+  'infinite-canvas': 'premium',
+};
+
 export function getPlanDesignTier(plan: Pick<PlanDto, 'slug' | 'is_trial'> | null): DesignTier {
   if (!plan || plan.is_trial || plan.slug === 'free-trial') return 'trial';
   if (plan.slug === 'mini-monthly') return 'mini';
@@ -185,6 +246,11 @@ export function validateGuestDesignForTier(
   }
   if (TIER_RANK[LAYOUT_NEED[incoming.gallery_layout]] > rank && incoming.gallery_layout !== prev.gallery_layout) {
     return { ok: false, message: 'Selected gallery layout requires Premium.' };
+  }
+  const incomingTemplate = incoming.gallery_template ?? 'classic-default';
+  const prevTemplate = prev.gallery_template ?? 'classic-default';
+  if (TIER_RANK[GALLERY_TEMPLATE_NEED[incomingTemplate]] > rank && incomingTemplate !== prevTemplate) {
+    return { ok: false, message: 'Selected gallery template requires a higher plan.' };
   }
 
   if (rank < TIER_RANK.standard) {

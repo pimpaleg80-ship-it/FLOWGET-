@@ -1384,8 +1384,11 @@ export function StudioPage() {
                 return (
                   <GuestExperienceView
                     design={d}
+                    albumId={activeEvent.id}
                     albumTitle={activeEvent.name}
                     eventDate={activeEvent.event_date}
+                    location={activeEvent.location}
+                    description={activeEvent.description}
                     coverImageUrl={
                       resolveUrl(d.cover_image_reference, 'medium') ||
                       activeEvent.cover_thumbnail_url ||

@@ -40,8 +40,14 @@ import {
 } from '../../services/studioService.ts';
 import { toFriendlyErrorMessage } from '../../../shared/utils/errorMessage.ts';
 import { GuestExperienceView } from './GuestExperienceView.tsx';
+import {
+  GALLERY_COLLECTIONS,
+  GALLERY_TEMPLATE_REGISTRY,
+  GALLERY_TEMPLATE_TIERS,
+} from '../../templates/registry.ts';
+import type { GalleryCollection } from '../../templates/types/gallery.ts';
 
-type DesignerTab = 'cover' | 'style' | 'animation' | 'gallery' | 'branding';
+type DesignerTab = 'templates' | 'cover' | 'style' | 'animation' | 'gallery' | 'branding';
 
 const LAYOUT_THUMBNAILS: Record<GuestGalleryLayoutId, React.ReactNode> = {
   grid: (
@@ -114,6 +120,7 @@ const LockIcon = () => (
 );
 
 const TABS: Array<{ id: DesignerTab; label: string }> = [
+  { id: 'templates', label: 'Templates' },
   { id: 'cover', label: 'Cover' },
   { id: 'style', label: 'Style' },
   { id: 'animation', label: 'Animation' },
@@ -138,7 +145,8 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
   }));
   const [localPhotos, setLocalPhotos] = useState<StudioMediaItem[] | null>(null);
   const photos = localPhotos ?? initialPhotos;
-  const [activeTab, setActiveTab] = useState<DesignerTab>('cover');
+  const [activeTab, setActiveTab] = useState<DesignerTab>('templates');
+  const [templateCollection, setTemplateCollection] = useState<'All' | GalleryCollection>('All');
   const [previewMode, setPreviewMode] = useState<'cover' | 'gallery' | 'expired'>('cover');
   const [previewViewport, setPreviewViewport] = useState<'mobile' | 'desktop'>('mobile');
   const [animKey, setAnimKey] = useState(0);
@@ -441,6 +449,124 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
 
             {/* Active Tab Panel */}
             <div className="rounded-3xl border border-[#F2DCE4] bg-white p-5 shadow-sm sm:p-6">
+              {activeTab === 'templates' ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[#890D32]">Guest Gallery Templates</h3>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Pick a complete guest gallery aesthetic paired with your subscription plan.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter templates by collection">
+                    {(['All', ...GALLERY_COLLECTIONS] as const).map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => setTemplateCollection(col)}
+                        className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                          templateCollection === col
+                            ? 'bg-[#890D32] text-white'
+                            : 'border border-[#F2DCE4] bg-[#FFF9FB] text-[#890D32] hover:bg-[#FCEEF2]'
+                        }`}
+                      >
+                        {col}
+                      </button>
+                    ))}
+                  </div>
+
+                  {templateCollection === 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateField(
+                          'gallery_template',
+                          'classic-default',
+                          GALLERY_TEMPLATE_TIERS['classic-default'],
+                          'FluxGet Classic Cover + Grid',
+                        );
+                        setPreviewMode('cover');
+                      }}
+                      className={`w-full rounded-2xl border p-3 text-left transition ${
+                        (design.gallery_template ?? 'classic-default') === 'classic-default'
+                          ? 'border-[#890D32] bg-[#FCEEF2]/60 ring-1 ring-[#890D32]'
+                          : 'border-[#F2DCE4] bg-white hover:border-[#890D32]/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">FluxGet Classic Cover &amp; Grid</span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                          Classic
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Standard FluxGet cover screen followed by classic grid gallery.
+                      </p>
+                    </button>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {GALLERY_TEMPLATE_REGISTRY.filter(
+                      (entry) => templateCollection === 'All' || entry.collection === templateCollection,
+                    ).map((entry) => {
+                      const locked = !canUseTier(userTier, entry.tier);
+                      const selected = (design.gallery_template ?? 'classic-default') === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => {
+                            updateField('gallery_template', entry.id, entry.tier, entry.name);
+                            if (canUseTier(userTier, entry.tier)) {
+                              setPreviewMode('gallery');
+                            }
+                          }}
+                          className={`flex flex-col justify-between gap-2 rounded-2xl border p-3 text-left transition ${
+                            selected
+                              ? 'border-[#890D32] bg-[#FCEEF2]/60 ring-1 ring-[#890D32]'
+                              : 'border-[#F2DCE4] bg-white hover:border-[#890D32]/50'
+                          } ${locked ? 'opacity-80' : ''}`}
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">{entry.name}</span>
+                              {renderTierBadge(entry.tier)}
+                            </div>
+                            <p className="mt-0.5 text-[11px] font-medium text-[#890D32]/85">
+                              {entry.tagline}
+                            </p>
+                            <p className="mt-1 line-clamp-2 text-[11px] text-slate-500">
+                              {entry.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              {entry.collection}
+                            </span>
+                            <div className="flex items-center gap-1" aria-hidden="true">
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border border-black/15"
+                                style={{ backgroundColor: entry.defaultTheme.backgroundColor }}
+                              />
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border border-black/15"
+                                style={{ backgroundColor: entry.defaultTheme.surfaceColor }}
+                              />
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border border-black/15"
+                                style={{ backgroundColor: entry.defaultTheme.accentColor }}
+                              />
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               {activeTab === 'cover' ? (
                 <div className="space-y-6">
                   <div>
@@ -1148,8 +1274,11 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
                     <div className="fg-gx-phone-screen">
                       <GuestExperienceView
                         design={design}
+                        albumId={event.id}
                         albumTitle={event.name}
                         eventDate={event.event_date}
+                        location={event.location}
+                        description={event.description}
                         coverImageUrl={coverImageUrl}
                         logoImageUrl={logoImageUrl}
                         previewPhotos={previewPhotos}
@@ -1165,8 +1294,11 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
                 <div className="fg-gx-desktop">
                   <GuestExperienceView
                     design={design}
+                    albumId={event.id}
                     albumTitle={event.name}
                     eventDate={event.event_date}
+                    location={event.location}
+                    description={event.description}
                     coverImageUrl={coverImageUrl}
                     logoImageUrl={logoImageUrl}
                     previewPhotos={previewPhotos}
@@ -1204,8 +1336,11 @@ export const GuestExperienceDesigner: React.FC<GuestExperienceDesignerProps> = (
             <div className="h-full w-full bg-white">
               <GuestExperienceView
                 design={design}
+                albumId={event.id}
                 albumTitle={event.name}
                 eventDate={event.event_date}
+                location={event.location}
+                description={event.description}
                 coverImageUrl={coverImageUrl}
                 logoImageUrl={logoImageUrl}
                 previewPhotos={previewPhotos}

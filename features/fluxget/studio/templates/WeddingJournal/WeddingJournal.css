@@ -1,0 +1,30 @@
+.tpl-wedding-journal .wj-body {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 28px 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+}
+
+.tpl-wedding-journal .wj-chapter-head {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--fg-border);
+  margin-bottom: 24px;
+}
+
+.tpl-wedding-journal .wj-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--fg-gap);
+}
+
+@media (max-width: 768px) {
+  .tpl-wedding-journal .wj-chapter-head,
+  .tpl-wedding-journal .wj-chapter-grid {
+    grid-template-columns: 1fr;
+  }
+}

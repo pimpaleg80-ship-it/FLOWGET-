@@ -31,6 +31,8 @@ import {
   resolveGalleryPresentation,
   resolveGuestThemeVars,
 } from '../data/guestDesign.ts';
+import { adaptFluxGetAlbumForTemplate } from '../templates/fluxgetTemplateAdapter.ts';
+import { getGalleryTemplateById, isGalleryTemplateId } from '../templates/registry.ts';
 import * as publicAlbumService from '../services/publicAlbumService.ts';
 import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
 import '../studio.css';
@@ -73,6 +75,16 @@ export function PublicAlbumPage() {
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [viewStage, setViewStage] = useState<'cover' | 'gallery'>('cover');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined' || !shareToken) return [];
+    try {
+      const raw = window.localStorage.getItem(`fg_tpl_favs_${shareToken}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
 
   useEffect(() => {
     document.documentElement.style.backgroundColor = '#ffffff';
@@ -372,6 +384,246 @@ export function PublicAlbumPage() {
   const logoImageUrl = guestDesign.photographer_logo_reference || null;
   const studioBrandName = guestDesign.studio_name.trim() || null;
 
+  const toggleFavoriteId = (photoId: string) => {
+    setFavoriteIds((prev) => {
+      const next = prev.includes(photoId)
+        ? prev.filter((id) => id !== photoId)
+        : [...prev, photoId];
+      try {
+        window.localStorage.setItem(`fg_tpl_favs_${shareToken}`, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+      return next;
+    });
+  };
+
+  const handleShareAlbum = async () => {
+    const shareUrl = window.location.href;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: album.title, url: shareUrl });
+        return;
+      } catch {
+        // Fall back to clipboard copy on cancel/unsupported
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setNotice('Album link copied to clipboard.');
+    } catch {
+      setNotice('Share this page URL directly from your browser bar.');
+    }
+  };
+
+  const handleGuestUploadFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const batchErr = getUploadBatchLimitError(files.length);
+    if (batchErr) {
+      setNotice(batchErr);
+      return;
+    }
+    setUploadBusy(true);
+    setUploadPct(0);
+    setNotice(null);
+    let uploaded = 0;
+    try {
+      for (const [idx, f] of files.entries()) {
+        const res = await publicAlbumService.uploadPublicMedia(shareToken, f, (done, tot) => {
+          const frac = tot > 0 ? done / tot : 0;
+          setUploadPct(Math.round(((idx + frac) / files.length) * 100));
+        });
+        if (res === 'uploaded') uploaded += 1;
+      }
+      const refreshed = await publicAlbumService.listPublicMedia(shareToken, { ...query, page: 1 });
+      setItems(refreshed.items);
+      setTotal(refreshed.total);
+      setHasMore(refreshed.has_more);
+      await loadLookup();
+      setNotice(uploaded > 0 ? `Uploaded ${uploaded} item(s) to this album.` : 'Already in album.');
+    } catch (err) {
+      setNotice(toFriendlyErrorMessage(err, "We couldn't upload your photo. Please try again."));
+    } finally {
+      setUploadBusy(false);
+      setUploadPct(0);
+    }
+  };
+
+  if (isGalleryTemplateId(guestDesign.gallery_template)) {
+    const entry = getGalleryTemplateById(guestDesign.gallery_template);
+    const TemplateComponent = entry.component;
+    const adapted = adaptFluxGetAlbumForTemplate(
+      {
+        albumId: album.id,
+        title: album.title,
+        eventDate: album.event_date,
+        location: album.location,
+        description: album.description,
+        coverImageUrl,
+        logoImageUrl,
+        totalCount: total || album.image_count + album.video_count,
+      },
+      guestDesign,
+      displayedItems,
+    );
+
+    const templateStatus =
+      mediaLoading && items.length === 0
+        ? 'loading'
+        : mediaError
+          ? 'error'
+          : displayedItems.length === 0
+            ? 'empty'
+            : 'loaded';
+
+    return (
+      <div className="min-h-screen overflow-x-hidden" style={{ backgroundColor: adapted.theme.backgroundColor ?? entry.defaultTheme.backgroundColor }}>
+        {(album.face_search_enabled || album.upload_enabled || selfieFilterIds !== null || notice) && (
+          <div className="border-b border-black/10 bg-black/5 px-3 py-2 text-xs backdrop-blur-sm sm:px-6">
+            <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {album.face_search_enabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelfieError(null);
+                      setSelfieOpen(true);
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#890D32] px-3.5 py-1.5 text-[12px] font-bold text-white shadow-sm transition hover:bg-[#6E0927]"
+                  >
+                    <ScanFace size={14} aria-hidden="true" />
+                    <span>Find my photos</span>
+                  </button>
+                )}
+                {album.upload_enabled && (
+                  <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full border border-black/15 bg-white/90 px-3.5 py-1.5 text-[12px] font-bold text-slate-900 shadow-sm transition hover:bg-white">
+                    <Upload size={13} aria-hidden="true" />
+                    <span>{uploadBusy ? `Uploading ${uploadPct}%` : 'Upload photos'}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,video/*"
+                      className="hidden"
+                      disabled={uploadBusy}
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files ?? []);
+                        e.target.value = '';
+                        void handleGuestUploadFiles(files);
+                      }}
+                    />
+                  </label>
+                )}
+                {selfieFilterIds !== null && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-white/90 px-3 py-1 text-[12px] font-semibold text-[#890D32]">
+                    <span>
+                      Matched {displayedItems.length} photo{displayedItems.length === 1 ? '' : 's'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelfieFilterIds(null)}
+                      className="underline hover:no-underline"
+                    >
+                      Show all
+                    </button>
+                  </div>
+                )}
+              </div>
+              {notice && (
+                <div className="flex items-center gap-2 rounded-full bg-white/95 px-3 py-1 text-[12px] font-medium text-slate-800 shadow-sm">
+                  <span>{notice}</span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss message"
+                    onClick={() => setNotice(null)}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <TemplateComponent
+          album={adapted.album}
+          photos={adapted.photos}
+          branding={adapted.branding}
+          theme={adapted.theme}
+          status={templateStatus}
+          errorMessage={mediaError ?? undefined}
+          favoriteIds={favoriteIds}
+          disableBuiltInViewer={true}
+          handlers={{
+            onPhotoSelect: (photo) => {
+              const targetIdx = displayedItems.findIndex((m) => m.id === photo.id);
+              setLightboxIndex(targetIdx >= 0 ? targetIdx : 0);
+            },
+            onToggleFavorite: toggleFavoriteId,
+            onDownloadAll:
+              album.downloads_enabled && items.length > 0
+                ? () => {
+                    if (!zipBusy) void handleZipDownload();
+                  }
+                : undefined,
+            onDownloadPhoto: album.downloads_enabled
+              ? (photo) => {
+                  const item = displayedItems.find((m) => m.id === photo.id);
+                  const url = item?.download_url || item?.content_url;
+                  if (!url) return;
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = item.original_filename || 'photo.jpg';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                }
+              : undefined,
+            onShareAlbum: () => {
+              void handleShareAlbum();
+            },
+            onRetry: () => {
+              void loadLookup();
+            },
+          }}
+        />
+
+        {hasMore && (
+          <div className="flex justify-center py-6">
+            <button
+              type="button"
+              disabled={mediaLoading}
+              className="rounded-full border border-black/20 bg-white/90 px-6 py-2.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-white"
+              onClick={() => setQuery((prev) => ({ ...prev, page: (prev.page ?? 1) + 1 }))}
+            >
+              {mediaLoading ? 'Loading…' : `Load more (${items.length} of ${total})`}
+            </button>
+          </div>
+        )}
+
+        <FaceScanModal
+          open={selfieOpen}
+          busy={selfieBusy}
+          accentColor={themeVars.accent}
+          error={selfieError}
+          onClose={() => {
+            if (!selfieBusy) setSelfieOpen(false);
+          }}
+          onSubmitSelfie={handleSelfieUpload}
+        />
+
+        <MediaLightboxModal
+          items={displayedItems}
+          index={lightboxIndex}
+          downloadsEnabled={album.downloads_enabled}
+          canDelete={false}
+          onClose={() => setLightboxIndex(null)}
+          onChangeIndex={(next) => setLightboxIndex(next)}
+        />
+      </div>
+    );
+  }
+
   if (viewStage === 'cover') {
     return (
       <div className="fixed inset-0 z-40">
@@ -477,38 +729,7 @@ export function PublicAlbumPage() {
                   onChange={(e) => {
                     const files = Array.from(e.target.files ?? []);
                     e.target.value = '';
-                    if (files.length === 0) return;
-                    const batchErr = getUploadBatchLimitError(files.length);
-                    if (batchErr) {
-                      setNotice(batchErr);
-                      return;
-                    }
-                    setUploadBusy(true);
-                    setUploadPct(0);
-                    setNotice(null);
-                    void (async () => {
-                      let uploaded = 0;
-                      try {
-                        for (const [idx, f] of files.entries()) {
-                          const res = await publicAlbumService.uploadPublicMedia(shareToken, f, (done, tot) => {
-                            const frac = tot > 0 ? done / tot : 0;
-                            setUploadPct(Math.round(((idx + frac) / files.length) * 100));
-                          });
-                          if (res === 'uploaded') uploaded += 1;
-                        }
-                        const refreshed = await publicAlbumService.listPublicMedia(shareToken, { ...query, page: 1 });
-                        setItems(refreshed.items);
-                        setTotal(refreshed.total);
-                        setHasMore(refreshed.has_more);
-                        await loadLookup();
-                        setNotice(uploaded > 0 ? `Uploaded ${uploaded} item(s) to this album.` : 'Already in album.');
-                      } catch (err) {
-                        setNotice(toFriendlyErrorMessage(err, "We couldn't upload your photo. Please try again."));
-                      } finally {
-                        setUploadBusy(false);
-                        setUploadPct(0);
-                      }
-                    })();
+                    void handleGuestUploadFiles(files);
                   }}
                 />
               </label>

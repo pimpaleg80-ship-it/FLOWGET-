@@ -1,0 +1,44 @@
+.tpl-polaroid-memories .pm-table {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 44px 28px 72px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 34px;
+}
+
+.tpl-polaroid-memories .pm-print {
+  background: #FFFFFF;
+  padding: 14px 14px 44px;
+  box-shadow: 0 14px 30px rgba(30, 24, 18, 0.12), 0 1px 3px rgba(30, 24, 18, 0.08);
+  cursor: pointer;
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.tpl-polaroid-memories .pm-print:nth-child(3n+1) { transform: rotate(-1.4deg); }
+.tpl-polaroid-memories .pm-print:nth-child(3n+2) { transform: rotate(1.1deg); }
+.tpl-polaroid-memories .pm-print:nth-child(3n)   { transform: rotate(-0.8deg); }
+
+.tpl-polaroid-memories .pm-print:hover {
+  transform: rotate(0deg) translateY(-6px);
+  box-shadow: 0 22px 42px rgba(30, 24, 18, 0.18);
+  z-index: 2;
+}
+
+.tpl-polaroid-memories .pm-handwriting {
+  font-family: 'Caveat', cursive;
+  font-size: 1.35rem;
+  color: #2C2723;
+  margin-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+@media (max-width: 900px) {
+  .tpl-polaroid-memories .pm-table { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .tpl-polaroid-memories .pm-table { grid-template-columns: 1fr; padding: 24px 18px; }
+  .tpl-polaroid-memories .pm-print { transform: none !important; }
+}

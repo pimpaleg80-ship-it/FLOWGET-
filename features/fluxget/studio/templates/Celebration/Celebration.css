@@ -1,0 +1,43 @@
+.tpl-celebration .cel-banner {
+  background: var(--fg-surface);
+  border-bottom: 1px solid var(--fg-border);
+  padding: 12px 28px;
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--fg-accent);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tpl-celebration .cel-wall {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 28px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--fg-gap);
+}
+
+.tpl-celebration .cel-card {
+  background: var(--fg-surface);
+  border: 1px solid var(--fg-border);
+  border-radius: var(--fg-radius);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tpl-celebration .cel-card--featured {
+  grid-column: span 2;
+}
+
+@media (max-width: 820px) {
+  .tpl-celebration .cel-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; }
+  .tpl-celebration .cel-card--featured { grid-column: span 2; }
+}
+@media (max-width: 540px) {
+  .tpl-celebration .cel-wall { grid-template-columns: 1fr; }
+  .tpl-celebration .cel-card--featured { grid-column: span 1; }
+}

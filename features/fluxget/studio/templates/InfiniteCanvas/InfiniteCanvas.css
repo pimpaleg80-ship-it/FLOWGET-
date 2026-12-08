@@ -1,0 +1,51 @@
+.tpl-infinite-canvas .ic-viewport {
+  position: relative;
+  height: 76vh;
+  min-height: 540px;
+  overflow: hidden;
+  cursor: grab;
+  background-image: radial-gradient(var(--fg-border) 1px, transparent 1px);
+  background-size: 28px 28px;
+  user-select: none;
+  touch-action: none;
+}
+
+.tpl-infinite-canvas .ic-viewport:active {
+  cursor: grabbing;
+}
+
+.tpl-infinite-canvas .ic-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1400px;
+  height: 920px;
+  transform-origin: center center;
+}
+
+.tpl-infinite-canvas .ic-node {
+  position: absolute;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+  border-radius: var(--fg-radius);
+  overflow: hidden;
+  cursor: pointer;
+  transition: box-shadow 0.25s ease;
+}
+
+.tpl-infinite-canvas .ic-node:hover {
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.34);
+  z-index: 10;
+}
+
+.tpl-infinite-canvas .ic-hud {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  z-index: 15;
+  display: flex;
+  gap: 8px;
+  background: var(--fg-surface);
+  border: 1px solid var(--fg-border);
+  padding: 6px;
+  border-radius: 999px;
+}

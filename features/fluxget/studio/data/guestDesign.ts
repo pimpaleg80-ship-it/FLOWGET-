@@ -47,6 +47,7 @@ export const DEFAULT_GUEST_DESIGN: GuestExperienceDesign = {
   image_spacing: 'comfortable',
   image_radius: 'rounded',
   header_align: 'center',
+  gallery_template: 'classic-default',
 };
 
 export const IMAGE_SPACINGS: Record<ImageSpacingId, { label: string; gapPx: number }> = {

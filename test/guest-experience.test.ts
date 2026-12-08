@@ -6,7 +6,13 @@ import { after, before, describe, it } from 'node:test';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import type { AppContext } from '../src/context.ts';
-import { DEFAULT_GUEST_DESIGN } from '../src/services/albums/guest-design.ts';
+import {
+  DEFAULT_GUEST_DESIGN,
+  GALLERY_TEMPLATE_IDS,
+  GALLERY_TEMPLATE_NEED,
+  validateGuestDesignForTier,
+  type GalleryTemplateSelectionId,
+} from '../src/services/albums/guest-design.ts';
 
 describe('FLUXGET Guest Experience Tier Enforcement, Security & QR Stability', () => {
   let tmpDir: string;
@@ -416,5 +422,110 @@ describe('FLUXGET Guest Experience Tier Enforcement, Security & QR Stability', (
       data: { album: { guest_design: typeof DEFAULT_GUEST_DESIGN } };
     };
     assert.equal(stillMasonry.data.album.guest_design.gallery_layout, 'masonry');
+  });
+
+  it('enforces pricing plan tiers across all 15 gallery templates and persists each end-to-end', async () => {
+    // 1. Validate tier rules across all 16 template options (classic-default + 15 imported templates)
+    assert.equal(GALLERY_TEMPLATE_IDS.length, 16);
+    const tierOrder = { trial: 0, mini: 0, standard: 1, premium: 2 } as const;
+
+    for (const tplId of GALLERY_TEMPLATE_IDS) {
+      const need = GALLERY_TEMPLATE_NEED[tplId];
+      for (const tier of ['trial', 'mini', 'standard', 'premium'] as const) {
+        const res = validateGuestDesignForTier(
+          { ...DEFAULT_GUEST_DESIGN, gallery_template: tplId },
+          tier,
+          null,
+        );
+        if (tierOrder[tier] >= tierOrder[need]) {
+          assert.equal(res.ok, true, `Expected ${tplId} (${need}) to be allowed for ${tier}`);
+        } else {
+          assert.equal(res.ok, false, `Expected ${tplId} (${need}) to be blocked for ${tier}`);
+        }
+      }
+    }
+
+    // 2. Mini user can save Mini templates ('soft-minimal') and is blocked from Standard ('bento-moments') & Premium ('editorial-luxe')
+    const miniAllow = await app.request(`/api/albums/${miniUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${miniUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, gallery_template: 'soft-minimal' }),
+    });
+    assert.equal(miniAllow.status, 200);
+
+    const miniBlockedStd = await app.request(`/api/albums/${miniUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${miniUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, gallery_template: 'bento-moments' }),
+    });
+    assert.equal(miniBlockedStd.status, 403);
+
+    // 3. Standard user can save Standard templates ('storyline') and is blocked from Premium ('royal-wedding')
+    const stdAllow = await app.request(`/api/albums/${standardUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${standardUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, gallery_template: 'storyline' }),
+    });
+    assert.equal(stdAllow.status, 200);
+
+    const stdBlockedPrem = await app.request(`/api/albums/${standardUser.albumId}/guest-design`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${standardUser.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, gallery_template: 'royal-wedding' }),
+    });
+    assert.equal(stdBlockedPrem.status, 403);
+
+    // 4. Premium user can save and serve every single imported template on the public album endpoint
+    const premUser2 = await setupPhotographerWithPlan('premium-tpl@fluxget.test', 'premium-monthly');
+    const importedIds = GALLERY_TEMPLATE_IDS.filter(
+      (id): id is Exclude<GalleryTemplateSelectionId, 'classic-default'> => id !== 'classic-default',
+    );
+    assert.equal(importedIds.length, 15);
+
+    for (const tplId of importedIds) {
+      const saveRes = await app.request(`/api/albums/${premUser2.albumId}/guest-design`, {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${premUser2.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ...DEFAULT_GUEST_DESIGN, gallery_template: tplId }),
+      });
+      assert.equal(saveRes.status, 200, `Expected PATCH to succeed for template ${tplId}`);
+
+      const pubRes = await app.request(`/api/public/albums/${premUser2.shareToken}`);
+      assert.equal(pubRes.status, 200);
+      const pubJson = (await pubRes.json()) as {
+        data: { album: { guest_design: { gallery_template: string } } };
+      };
+      assert.equal(pubJson.data.album.guest_design.gallery_template, tplId);
+    }
+
+    // 5. Saved Premium template survives plan downgrade cleanly
+    const downgradedKeep = validateGuestDesignForTier(
+      {
+        ...DEFAULT_GUEST_DESIGN,
+        gallery_template: 'editorial-luxe',
+        image_spacing: 'compact',
+      },
+      'mini',
+      {
+        ...DEFAULT_GUEST_DESIGN,
+        gallery_template: 'editorial-luxe',
+      },
+    );
+    assert.equal(downgradedKeep.ok, true);
   });
 });

@@ -7,6 +7,8 @@ import {
   resolveGuestThemeVars,
 } from '../../data/guestDesign.ts';
 import { GuestGalleryGrid } from './GuestGalleryGrid.tsx';
+import { adaptFluxGetAlbumForTemplate } from '../../templates/fluxgetTemplateAdapter.ts';
+import { getGalleryTemplateById, isGalleryTemplateId } from '../../templates/registry.ts';
 
 export interface GuestPreviewPhoto {
   id: string;
@@ -16,8 +18,11 @@ export interface GuestPreviewPhoto {
 
 interface GuestExperienceViewProps {
   design: GuestExperienceDesign;
+  albumId?: string;
   albumTitle: string;
   eventDate?: string | null;
+  location?: string | null;
+  description?: string | null;
   coverImageUrl?: string | null;
   logoImageUrl?: string | null;
   previewPhotos?: GuestPreviewPhoto[];
@@ -49,8 +54,11 @@ const ArrowIcon = () => (
 
 export const GuestExperienceView: React.FC<GuestExperienceViewProps> = ({
   design,
+  albumId = 'preview',
   albumTitle,
   eventDate,
+  location,
+  description,
   coverImageUrl,
   logoImageUrl,
   previewPhotos = [],
@@ -474,6 +482,44 @@ export const GuestExperienceView: React.FC<GuestExperienceViewProps> = ({
         );
     }
   };
+
+  if (mode !== 'expired' && isGalleryTemplateId(design.gallery_template)) {
+    const entry = getGalleryTemplateById(design.gallery_template);
+    const TemplateComponent = entry.component;
+    const adapted = adaptFluxGetAlbumForTemplate(
+      {
+        albumId,
+        title,
+        eventDate: formattedDate || eventDate,
+        location,
+        description,
+        coverImageUrl,
+        logoImageUrl,
+      },
+      design,
+      previewPhotos.map((p) => ({
+        id: p.id,
+        url: p.url,
+        alt: p.alt || title,
+      })),
+    );
+    return (
+      <div className="fg-guest h-full overflow-y-auto" style={cssVars}>
+        <TemplateComponent
+          album={adapted.album}
+          photos={adapted.photos}
+          branding={adapted.branding}
+          theme={adapted.theme}
+          status={adapted.photos.length > 0 ? 'loaded' : 'empty'}
+          handlers={{
+            onDownloadAll: () => {},
+            onShareAlbum: () => {},
+            onToggleFavorite: () => {},
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="fg-guest" style={cssVars}>

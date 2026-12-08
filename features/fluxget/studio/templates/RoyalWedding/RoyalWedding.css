@@ -1,0 +1,47 @@
+.tpl-royal-wedding .rw-crest {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 14px;
+  border: 1px solid var(--fg-accent);
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--fg-font-display);
+  font-size: 16px;
+  letter-spacing: 0.12em;
+  color: var(--fg-accent);
+}
+
+.tpl-royal-wedding .rw-gallery {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 40px 28px 64px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--fg-gap);
+}
+
+.tpl-royal-wedding .rw-frame {
+  padding: 16px;
+  border: 1px solid var(--fg-border);
+  background: var(--fg-surface);
+  position: relative;
+}
+
+.tpl-royal-wedding .rw-frame::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px solid color-mix(in srgb, var(--fg-accent) 32%, transparent);
+  pointer-events: none;
+}
+
+.tpl-royal-wedding .rw-frame--wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 768px) {
+  .tpl-royal-wedding .rw-gallery { grid-template-columns: 1fr; padding: 20px 16px; }
+  .tpl-royal-wedding .rw-frame--wide { grid-column: span 1; }
+}

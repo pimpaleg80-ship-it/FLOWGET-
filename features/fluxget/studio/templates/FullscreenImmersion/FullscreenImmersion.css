@@ -1,0 +1,33 @@
+.tpl-fullscreen-immersion .fi-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tpl-fullscreen-immersion .fi-panel {
+  position: relative;
+  width: 100%;
+  height: 82vh;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tpl-fullscreen-immersion .fi-panel img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tpl-fullscreen-immersion .fi-panel:hover img {
+  transform: scale(1.02);
+}
+
+.tpl-fullscreen-immersion .fi-caption {
+  position: absolute;
+  left: 28px;
+  bottom: 24px;
+  color: #ffffff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55);
+}

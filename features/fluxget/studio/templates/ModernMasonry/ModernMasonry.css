@@ -1,0 +1,19 @@
+.tpl-modern-masonry .mm-columns {
+  column-count: 3;
+  column-gap: var(--fg-gap);
+  padding: 28px;
+  max-width: 1360px;
+  margin: 0 auto;
+}
+
+.tpl-modern-masonry .mm-item {
+  break-inside: avoid;
+  margin-bottom: var(--fg-gap);
+}
+
+@media (max-width: 960px) {
+  .tpl-modern-masonry .mm-columns { column-count: 2; }
+}
+@media (max-width: 560px) {
+  .tpl-modern-masonry .mm-columns { column-count: 1; padding: 16px; }
+}

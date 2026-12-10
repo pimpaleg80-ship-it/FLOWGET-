@@ -1,8 +1,33 @@
 {
   "skills": {
+    "frontend-design": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "installMode": "copy",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "hexagonal-typescript": {
+      "commit": "5d9eae132afea72518ba0f1f41919f9e37964362",
+      "computedHash": "2c3bf2615b97af940a7a86a30d20de225cf8575d928d6a367744d7a86cd6c72b",
+      "installMode": "copy",
+      "skillPath": "skills/hexagonal-typescript/SKILL.md",
+      "source": "Remy349/skills",
+      "sourceType": "github"
+    },
+    "hono": {
+      "commit": "e54ce51f6effaeb574ebd2629e89e086e14a2db3",
+      "computedHash": "b9aa6ed86fce02216f2f43c4b5c651ba0055f0785a568d84fc446721fc832172",
+      "installMode": "copy",
+      "skillPath": "skills/hono/SKILL.md",
+      "source": "honojs/skills",
+      "sourceType": "github"
+    },
     "supabase": {
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
       "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
+      "installMode": "copy",
       "skillPath": "skills/supabase/SKILL.md",
       "source": "supabase/agent-skills",
       "sourceType": "github"
@@ -10,6 +35,7 @@
     "supabase-postgres-best-practices": {
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
       "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
+      "installMode": "copy",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
       "source": "supabase/agent-skills",
       "sourceType": "github"

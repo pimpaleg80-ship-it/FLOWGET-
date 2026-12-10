@@ -11,7 +11,7 @@ import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { drainAllJobs } from '../src/jobs/runner.ts';
 import type { ExtractedFace, FaceCandidateInput, FaceMatchResult, FaceSearchProvider } from '../src/ports/face-search.ts';
-import { decryptString, encryptString, sha256Hex } from '../src/security/crypto.ts';
+import { decryptString, encryptString, hashSecret, sha256Hex } from '../src/security/crypto.ts';
 
 class StubPythonFaceProvider implements FaceSearchProvider {
   readonly providerName = 'python_local';
@@ -417,13 +417,24 @@ describe('Flowget local-first backend end-to-end', () => {
     const val = await jsonReq('POST', '/api/v1/guest/qr/validate', { token: rawToken });
     assert.equal(val.json.data.status, 'otp_required');
 
-    const otpReq = await jsonReq('POST', '/api/v1/guest/qr/otp/request', {
-      token: rawToken,
-      contact: 'guest@corp.test',
-    });
-    assert.equal(otpReq.status, 200);
-    const challengeId = otpReq.json.data.challenge_id as string;
-    const code = otpReq.json.data.dev_otp as string;
+    // Insert a known OTP challenge directly into the DB (no dev_otp leakage)
+    const knownCode = '123456';
+    const knownCodeHash = hashSecret(knownCode);
+    const challengeId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+    const tokenRow = await ctx.db.get<{ id: string }>(
+      `SELECT id FROM event_access_tokens WHERE event_id = $1`,
+      [eventId],
+    );
+    assert.ok(tokenRow);
+
+    await ctx.db.run(
+      `INSERT INTO guest_otp_challenges (id, access_token_id, contact_hash, otp_hash, attempts, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, 0, $5, $6)`,
+      [challengeId, tokenRow.id, sha256Hex('guest@corp.test'), knownCodeHash, expiresAt, now],
+    );
 
     const badVerify = await jsonReq('POST', '/api/v1/guest/qr/otp/verify', {
       challenge_id: challengeId,
@@ -433,7 +444,7 @@ describe('Flowget local-first backend end-to-end', () => {
 
     const goodVerify = await jsonReq('POST', '/api/v1/guest/qr/otp/verify', {
       challenge_id: challengeId,
-      code,
+      code: knownCode,
     });
     assert.equal(goodVerify.status, 200);
     assert.ok(goodVerify.json.data.guest_session_jwt);

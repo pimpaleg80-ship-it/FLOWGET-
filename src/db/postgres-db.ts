@@ -35,7 +35,19 @@ class PgTxClient implements DbClient {
   }
 
   async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
-    return fn(this);
+    // PostgreSQL supports nested transactions via SAVEPOINT. Each nested
+    // transaction creates a unique savepoint so inner failures can roll back
+    // to that point without aborting the entire outer transaction.
+    const savepointName = `fg_sp_${crypto.randomBytes(8).toString('hex')}`;
+    await this.client.query(`SAVEPOINT ${savepointName}`);
+    try {
+      const result = await fn(new PgTxClient(this.client));
+      await this.client.query(`RELEASE SAVEPOINT ${savepointName}`);
+      return result;
+    } catch (err) {
+      await this.client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+      throw err;
+    }
   }
 
   async close(): Promise<void> {}

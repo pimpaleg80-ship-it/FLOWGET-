@@ -114,16 +114,11 @@ export function createGuestRoutes(appCtx: AppContext): Hono {
       [challengeId, row.token_id, sha256Hex(parsed.data.contact.toLowerCase()), hashSecret(code), expiresAt, now],
     );
 
-    if (appCtx.config.nodeEnv !== 'production') {
-      console.log(`[DEV OTP] challenge=${challengeId} code=${code}`);
-    }
-
     return c.json({
       ok: true,
       data: {
         challenge_id: challengeId,
         expires_at: expiresAt,
-        ...(appCtx.config.nodeEnv === 'test' ? { dev_otp: code } : {}),
       },
     });
   });

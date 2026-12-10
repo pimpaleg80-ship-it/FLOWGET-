@@ -9,13 +9,19 @@ import type {
   UpdateEventInput,
 } from '../../shared/types/studio.ts';
 import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
+import { csrfHeaders } from '../../shared/utils/csrf.ts';
 
 const PROXY_CHUNK_SIZE = 3 * 1024 * 1024; // 3 MiB (12 * 256 KiB Drive multiple & under 4.5 MB Vercel limit)
 export const DEFAULT_DIRECT_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB (32 * 256 KiB Drive multiple)
 const HASH_THRESHOLD_BYTES = 16 * 1024 * 1024;
 
 function headers(token?: string): Record<string, string> {
-  return token && token !== 'cookie-session' ? { authorization: `Bearer ${token}` } : {};
+  const h: Record<string, string> = token && token !== 'cookie-session' ? { authorization: `Bearer ${token}` } : {};
+  // When using cookie auth (no Bearer token), include CSRF token for state-changing request protection.
+  if (!h.authorization) {
+    Object.assign(h, csrfHeaders());
+  }
+  return h;
 }
 
 export async function computeSha256Hex(file: File): Promise<string | undefined> {

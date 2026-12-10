@@ -18,6 +18,8 @@ export class SqliteDb implements DbClient {
   readonly dialect = 'sqlite' as const;
   private db: DatabaseSync;
 
+  private txChain: Promise<unknown> = Promise.resolve();
+
   constructor(dbPath: string, migrationPath: string) {
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -127,9 +129,10 @@ export class SqliteDb implements DbClient {
     return { changes: Number(res.changes ?? 0) };
   }
 
-  private txChain: Promise<unknown> = Promise.resolve();
-
   async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
+    // txChain serializes concurrent transaction requests on the same
+    // SQLite connection so they never interleave. Each transaction runs
+    // BEGIN IMMEDIATE ... COMMIT/ROLLBACK atomically.
     const runTx = async () => {
       this.db.exec('BEGIN IMMEDIATE');
       try {

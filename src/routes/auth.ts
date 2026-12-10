@@ -12,6 +12,7 @@ import {
   readAuthCookie,
   setHttpOnlyAuthCookies,
 } from '../services/security/encryption.service.ts';
+import { setCsrfCookie, clearCsrfCookie } from '../security/csrf.ts';
 import { PlansService } from '../services/billing/plans.service.ts';
 import { validationErrorResponse } from './http-errors.ts';
 
@@ -208,6 +209,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
         refreshToken: result.refreshToken,
         maxAgeSeconds: result.expiresIn ?? undefined,
       });
+      setCsrfCookie(c, appCtx.config);
     }
 
     return c.json(
@@ -294,6 +296,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
       refreshToken: res.refreshToken,
       maxAgeSeconds: res.expiresIn ?? undefined,
     });
+    setCsrfCookie(c, appCtx.config);
 
     return c.json({
       ok: true,
@@ -396,6 +399,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
   app.post('/logout', async (c) => {
     const token = resolveAuthToken(c);
     clearHttpOnlyAuthCookies(c);
+    clearCsrfCookie(c);
     if (token) {
       const verified = await appCtx.auth.verifyBearerToken(token).catch(() => null);
       await appCtx.auth.logoutSession?.(token);

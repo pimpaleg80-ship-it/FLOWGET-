@@ -11,6 +11,7 @@ import { ensureRuntimeDirs, type AppContext } from './context.ts';
 import { createDb } from './db/index.ts';
 import type { FaceSearchProvider } from './ports/face-search.ts';
 import type { StorageProvider } from './ports/storage.ts';
+import { csrfProtection } from './security/csrf.ts';
 import { createAdminRoutes } from './routes/admin.ts';
 import { createAlbumRoutes } from './routes/albums.ts';
 import { createAuthRoutes } from './routes/auth.ts';
@@ -150,6 +151,12 @@ export async function createApp(
       c.header('Cache-Control', 'no-store, private');
     }
   });
+
+  // CSRF protection for cookie-authenticated state-changing API routes.
+  // Bearer-token-authenticated requests are exempt (not vulnerable to cookie CSRF).
+  // Auth login/signup/forgot-password and Google OAuth callback are exempt
+  // (they establish the session or are cross-origin redirects).
+  app.use('/api/*', csrfProtection(config));
 
   app.onError((err, c) => {
     console.error('[HTTP ERROR]', {

@@ -14,7 +14,6 @@ import { indexSinglePhotoFaces } from '../face/face-index.service.ts';
 import { ImageJobService } from '../images/image-job.service.ts';
 import { GoogleDriveApiError } from './drive-http.ts';
 import { decryptCredential, encryptCredential } from '../security/encryption.service.ts';
-import { sha256Hex } from '../security/token-hash.service.ts';
 
 export interface InitUploadInput {
   albumId: string;
@@ -848,23 +847,18 @@ export class UploadService {
       return { ok: false as const, status: 415 as const, code: 'INVALID_MAGIC_BYTES', message: 'Invalid image or video content' };
     }
 
-    let finalHash = session.sha256_hash;
-    if (finalHash && this.ctx.storage.providerName !== 'gdrive') {
-      const actualHash = await this.streamSha256(driveOwnerId, storageObjId);
-      if (actualHash !== finalHash.toLowerCase()) {
-        await this.ctx.storage.deleteObject(driveOwnerId, storageObjId);
-        await this.ctx.db.run(
-          `UPDATE upload_sessions SET status = 'failed', error_code = 'CHECKSUM_MISMATCH', error_message = 'SHA-256 mismatch', updated_at = $1 WHERE id = $2`,
-          [new Date().toISOString(), session.id],
-        );
-        return { ok: false as const, status: 400 as const, code: 'CHECKSUM_MISMATCH', message: 'File integrity check failed' };
-      }
-      finalHash = actualHash;
-    } else if (!finalHash) {
-      finalHash = sha256Hex(`${session.original_filename.toLowerCase()}:${session.expected_bytes}:${storageObjId}`);
-    } else {
-      finalHash = finalHash.toLowerCase();
+    // Always compute and verify real content SHA-256 for all storage providers,
+    // including Google Drive. Never fabricate synthetic hashes.
+    const actualHash = await this.streamSha256(driveOwnerId, storageObjId);
+    if (session.sha256_hash && actualHash !== session.sha256_hash.toLowerCase()) {
+      await this.ctx.storage.deleteObject(driveOwnerId, storageObjId);
+      await this.ctx.db.run(
+        `UPDATE upload_sessions SET status = 'failed', error_code = 'CHECKSUM_MISMATCH', error_message = 'SHA-256 mismatch', updated_at = $1 WHERE id = $2`,
+        [new Date().toISOString(), session.id],
+      );
+      return { ok: false as const, status: 400 as const, code: 'CHECKSUM_MISMATCH', message: 'File integrity check failed' };
     }
+    const finalHash = actualHash;
 
     const mediaCategory = mediaCategoryForMime(detectedMime);
     const needsSharp =

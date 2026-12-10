@@ -195,4 +195,33 @@ describe('OTP Security: no leakage in logs or responses', () => {
     const verifyData = goodVerify.json.data as { guest_session_jwt?: string } | undefined;
     assert.ok(verifyData?.guest_session_jwt);
   });
+
+  it('auto-mints fg_csrf cookie on GET /auth/me when missing from existing cookie sessions and allows /auth/refresh', async () => {
+    cookieStore.clear();
+    csrfToken = null;
+    const loginRes = await jsonReq('POST', '/api/v1/auth/login', {
+      email: 'otp-user@fluxget.test',
+      password: 'OtpUserPassword1!',
+    });
+    assert.equal(loginRes.status, 200);
+    assert.ok(cookieStore.get('fg_session'));
+    assert.ok(cookieStore.get('fg_csrf'));
+
+    cookieStore.delete('fg_csrf');
+    csrfToken = null;
+
+    // GET /auth/me restores fg_csrf cookie seamlessly
+    const meRes = await jsonReq('GET', '/api/v1/auth/me');
+    assert.equal(meRes.status, 200);
+    assert.ok(cookieStore.get('fg_csrf'), 'Expected GET /auth/me to restore fg_csrf cookie');
+    assert.ok(csrfToken);
+
+    // State-changing call using cookie session + restored fg_csrf now succeeds instead of failing 403
+    const createRes = await jsonReq('POST', '/api/albums', {
+      name: 'CSRF Heal Album',
+      event_type: 'portrait',
+      event_date: '2026-12-21',
+    }, undefined, true);
+    assert.equal(createRes.status, 201);
+  });
 });

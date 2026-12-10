@@ -12,7 +12,8 @@ import {
   readAuthCookie,
   setHttpOnlyAuthCookies,
 } from '../services/security/encryption.service.ts';
-import { setCsrfCookie, clearCsrfCookie } from '../security/csrf.ts';
+import { getCookie } from 'hono/cookie';
+import { CSRF_COOKIE_NAME, setCsrfCookie, clearCsrfCookie } from '../security/csrf.ts';
 import { PlansService } from '../services/billing/plans.service.ts';
 import { validationErrorResponse } from './http-errors.ts';
 
@@ -351,6 +352,7 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
       refreshToken: res.refreshToken,
       maxAgeSeconds: res.expiresIn ?? undefined,
     });
+    setCsrfCookie(c, appCtx.config);
 
     return c.json({
       ok: true,
@@ -436,6 +438,9 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
 
     if (!readAuthCookie(c, SESSION_COOKIE_NAME)) {
       setHttpOnlyAuthCookies(c, appCtx.config, { accessToken: token });
+    }
+    if (!getCookie(c, CSRF_COOKIE_NAME)) {
+      setCsrfCookie(c, appCtx.config);
     }
 
     return c.json({ ok: true, data: { profile, photographer: photographer ?? null } });

@@ -9,7 +9,7 @@ import type {
   UpdateEventInput,
 } from '../../shared/types/studio.ts';
 import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
-import { csrfHeaders } from '../../shared/utils/csrf.ts';
+import { csrfHeaders, ensureCsrfToken } from '../../shared/utils/csrf.ts';
 
 const PROXY_CHUNK_SIZE = 3 * 1024 * 1024; // 3 MiB (12 * 256 KiB Drive multiple & under 4.5 MB Vercel limit)
 export const DEFAULT_DIRECT_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB (32 * 256 KiB Drive multiple)
@@ -221,6 +221,9 @@ export async function deleteStudioEvent(
   albumId: string,
   deleteDriveFiles = false,
 ): Promise<void> {
+  if (!session.token || session.token === 'cookie-session') {
+    await ensureCsrfToken();
+  }
   const res = await fetch(`/api/albums/${albumId}/delete`, {
     method: 'POST',
     headers: { ...headers(session.token), 'content-type': 'application/json' },
@@ -577,6 +580,9 @@ export async function deleteStudioMediaBatch(
   mode: 'remove_from_album' | 'delete_permanently' = 'remove_from_album',
 ): Promise<void> {
   if (fileIds.length === 0) return;
+  if (!session.token || session.token === 'cookie-session') {
+    await ensureCsrfToken();
+  }
   // Chunk bulk deletes into groups of 20 so Drive write quotas and serverless timeouts never fail whole-gallery selections.
   const chunkSize = mode === 'delete_permanently' ? 20 : 100;
   for (let i = 0; i < fileIds.length; i += chunkSize) {

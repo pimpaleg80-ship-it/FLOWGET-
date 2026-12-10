@@ -31,3 +31,12 @@ export function csrfHeaders(): Record<string, string> {
   if (!token) return {};
   return { [CSRF_HEADER_NAME]: token };
 }
+
+/**
+ * Ensures `fg_csrf` is present for pre-existing cookie sessions that signed in
+ * before CSRF cookie issuance or after cookie rotation.
+ */
+export async function ensureCsrfToken(): Promise<void> {
+  if (getCsrfToken()) return;
+  await fetch('/api/v1/auth/me', { credentials: 'include' }).catch(() => null);
+}

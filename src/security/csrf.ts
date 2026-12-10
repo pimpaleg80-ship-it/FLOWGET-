@@ -5,6 +5,7 @@ import type { AppContext } from '../context.ts';
 import {
   GUEST_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  isHttpsRequest,
 } from '../services/security/encryption.service.ts';
 
 export const CSRF_COOKIE_NAME = 'fg_csrf';
@@ -23,7 +24,7 @@ export function generateCsrfToken(): string {
  */
 export function setCsrfCookie(c: Context, config: AppContext['config']): void {
   const token = generateCsrfToken();
-  const secure = config.nodeEnv === 'production';
+  const secure = isHttpsRequest(c, config);
   setCookie(c, CSRF_COOKIE_NAME, token, {
     httpOnly: false, // readable by JS so the frontend can send it as a header
     secure,
@@ -67,6 +68,7 @@ export function csrfProtection(config: AppContext['config']) {
     if (
       path === '/api/v1/auth/login' ||
       path === '/api/v1/auth/signup' ||
+      path === '/api/v1/auth/refresh' ||
       path === '/api/v1/auth/forgot-password' ||
       path === '/api/v1/auth/logout'
     ) {

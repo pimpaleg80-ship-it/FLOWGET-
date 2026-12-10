@@ -1,5 +1,5 @@
 const TECHNICAL_PATTERNS = [
-  /postgres|postgresql|supabase|database|sqlite|\bsql\b|relation\s+"|constraint/i,
+  /postgres|postgresql|supabase|database|sqlite|\bsql\b|relation\s+"|constraint|column\s+"[^"]+"\s+is of type|timestamp with time zone|invalid input syntax for type/i,
   /oauth|csrf|jwt|bearer|refresh[_\s]?token|access[_\s]?token|nonce/i,
   /\b(hono|sharp|prisma|zod|stack|exception|econnrefused|enotfound|etimedout)\b/i,
   /\[\s*\{\s*"code"\s*:/i,

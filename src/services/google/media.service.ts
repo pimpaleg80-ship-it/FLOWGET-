@@ -526,8 +526,9 @@ export class MediaService {
           );
         }
       }
+      const c2cPlaceholders = targetIds.map((_, i) => `$${i + 2}`).join(', ');
       await tx.run(
-        `UPDATE c2c_transfer_jobs SET photo_asset_id = NULL, updated_at = $1 WHERE photo_asset_id IN (${idPlaceholders})`,
+        `UPDATE c2c_transfer_jobs SET photo_asset_id = NULL, updated_at = $1 WHERE photo_asset_id IN (${c2cPlaceholders})`,
         [now, ...targetIds],
       );
       await tx.run(`DELETE FROM photo_assets WHERE id IN (${idPlaceholders})`, targetIds);

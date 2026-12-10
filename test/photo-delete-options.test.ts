@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { previewPath, type AppContext } from '../src/context.ts';
+import { sanitizeUserErrorMessage } from '../src/routes/http-errors.ts';
 import { PlansService } from '../src/services/billing/plans.service.ts';
 
 describe('FLUXGET Two Photo Deletion Options', () => {
@@ -558,5 +559,65 @@ describe('FLUXGET Two Photo Deletion Options', () => {
       headers: { authorization: `Bearer ${ownerToken}` },
     });
     assert.equal(checkPerm.status, 404);
+  });
+
+  it('9. deletion SQL aligns $N parameters without Postgres type collisions and sanitizes Postgres type errors', async () => {
+    const cRes = await app.request('/api/albums', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Album C', event_date: '2026-12-12' }),
+    });
+    assert.equal(cRes.status, 201);
+    const albumCId = ((await cRes.json()) as { data: { album: { id: string } } }).data.album.id;
+
+    await seedPhoto({ eventId: albumCId, storageObjectId: 'drive-pg-1' });
+    await seedPhoto({ eventId: albumCId, storageObjectId: 'drive-pg-2' });
+
+    const observedTxQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const origTx = ctx.db.transaction.bind(ctx.db);
+    ctx.db.transaction = (async <T,>(fn: Parameters<typeof ctx.db.transaction>[0]) =>
+      origTx(async (tx) => {
+        const trackedTx: typeof tx = {
+          dialect: tx.dialect,
+          query: tx.query.bind(tx),
+          get: tx.get.bind(tx),
+          transaction: tx.transaction.bind(tx),
+          close: tx.close.bind(tx),
+          run: async (sql: string, params: unknown[] = []) => {
+            observedTxQueries.push({ sql, params });
+            return tx.run(sql, params);
+          },
+        };
+        return fn(trackedTx);
+      })) as typeof ctx.db.transaction;
+
+    try {
+      const delRes = await app.request(`/api/albums/${albumCId}/delete`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: true, delete_drive_files: true }),
+      });
+      assert.equal(delRes.status, 200);
+    } finally {
+      ctx.db.transaction = origTx;
+    }
+
+    const c2cQuery = observedTxQueries.find((q) => q.sql.includes('UPDATE c2c_transfer_jobs'));
+    assert.ok(c2cQuery, 'expected UPDATE c2c_transfer_jobs query inside delete transaction');
+    assert.equal(c2cQuery.sql.includes('WHERE photo_asset_id IN ($2, $3)'), true);
+    assert.equal(c2cQuery.params.length, 3);
+
+    for (const q of observedTxQueries) {
+      const indices = Array.from(q.sql.matchAll(/\$(\d+)/g), (m) => Number(m[1]));
+      if (indices.length > 0) {
+        assert.equal(Math.max(...indices), q.params.length, `placeholder count mismatch for SQL: ${q.sql}`);
+      }
+    }
+
+    const sanitized = sanitizeUserErrorMessage(
+      'column "updated_at" is of type timestamp with time zone but expression is of type uuid',
+      'Could not permanently delete the photo. Please try again.',
+    );
+    assert.equal(sanitized, 'Could not permanently delete the photo. Please try again.');
   });
 });

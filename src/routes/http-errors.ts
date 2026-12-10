@@ -18,7 +18,7 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 const TECHNICAL_PATTERN =
-  /\b(postgres|postgresql|supabase|sql|select\s+|insert\s+|update\s+|delete\s+|syntaxerror|typeerror|referenceerror|econnrefused|etimedout|stack|trace|oauth|jwt|csrf|nonce|refresh_token|access_token|service_role|google_client|storage_mode)\b/i;
+  /column\s+"[^"]+"\s+is of type|timestamp with time zone|invalid input syntax for type|\b(postgres|postgresql|supabase|sql|select\s+|insert\s+|update\s+|delete\s+|syntaxerror|typeerror|referenceerror|econnrefused|etimedout|stack|trace|oauth|jwt|csrf|nonce|refresh_token|access_token|service_role|google_client|storage_mode)\b/i;
 
 export function formatValidationError(error: z.ZodError): string {
   const first = error.issues[0];

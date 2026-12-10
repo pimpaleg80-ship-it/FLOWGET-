@@ -38,6 +38,16 @@ const forgotPasswordSchema = z.object({
   redirect_to: z.string().url().optional(),
 });
 
+const resetPasswordSchema = z
+  .object({
+    password: z.string().min(8).max(128),
+    access_token: z.string().min(10).max(4096).optional(),
+    token_hash: z.string().min(10).max(1024).optional(),
+  })
+  .refine((d) => Boolean(d.access_token || d.token_hash), {
+    message: 'Reset token is required',
+  });
+
 const bootstrapAdminSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8).max(128),
@@ -378,24 +388,97 @@ export function createAuthRoutes(appCtx: AppContext): Hono {
       return validationErrorResponse(c, parsed.error);
     }
 
-    let safeRedirectTo: string | undefined;
-    if (parsed.data.redirect_to) {
+    const trustedOrigins = new Set<string>();
+    const reqOrigin = new URL(c.req.url).origin;
+    trustedOrigins.add(reqOrigin);
+    for (const candidate of [
+      appCtx.config.appBaseUrl,
+      appCtx.config.publicGalleryBaseUrl,
+      ...appCtx.config.allowedOrigins,
+    ]) {
+      if (!candidate) continue;
       try {
-        const target = new URL(parsed.data.redirect_to);
-        const reqOrigin = new URL(c.req.url).origin;
-        const pubOrigin = appCtx.config.publicGalleryBaseUrl
-          ? new URL(appCtx.config.publicGalleryBaseUrl).origin
-          : '';
-        if (target.origin === reqOrigin || (pubOrigin && target.origin === pubOrigin)) {
-          safeRedirectTo = target.toString();
-        }
+        trustedOrigins.add(new URL(candidate).origin);
       } catch {
-        safeRedirectTo = undefined;
+        // Ignore malformed optional origin URL
       }
     }
 
-    await appCtx.auth.requestPasswordReset?.(parsed.data.email, safeRedirectTo);
+    let safeRedirectTo = `${(appCtx.config.appBaseUrl || reqOrigin).replace(/\/$/, '')}/login`;
+    if (parsed.data.redirect_to) {
+      try {
+        const target = new URL(parsed.data.redirect_to);
+        if (trustedOrigins.has(target.origin)) {
+          target.hash = '';
+          safeRedirectTo = target.toString();
+        }
+      } catch {
+        // Keep trusted default /login redirect URL
+      }
+    }
+
+    const resetRes = await appCtx.auth.requestPasswordReset?.(parsed.data.email, safeRedirectTo);
+    if (resetRes && !resetRes.ok) {
+      return c.json(
+        { ok: false, error: { code: resetRes.code, message: resetRes.message } },
+        resetRes.status as 400 | 429 | 502,
+      );
+    }
     return c.json({ ok: true, data: { sent: true } });
+  });
+
+  app.post('/reset-password', async (c) => {
+    const ip = getClientIp(c);
+    const gate = await appCtx.rateLimiter.checkDistributed(`auth:reset:${ip}`, 10, 15 * 60_000);
+    if (!gate.allowed) {
+      return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many reset attempts. Please try again later.' } }, 429);
+    }
+
+    const parsed = resetPasswordSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return validationErrorResponse(c, parsed.error);
+    }
+
+    if (!appCtx.auth.completePasswordReset) {
+      return c.json(
+        { ok: false, error: { code: 'RESET_UNSUPPORTED', message: 'Password reset is unavailable right now.' } },
+        503,
+      );
+    }
+
+    const result = await appCtx.auth.completePasswordReset({
+      password: parsed.data.password,
+      accessToken: parsed.data.access_token,
+      tokenHash: parsed.data.token_hash,
+    });
+    if (!result.ok) {
+      return c.json(
+        { ok: false, error: { code: result.code, message: result.message } },
+        result.status as 400 | 502,
+      );
+    }
+
+    clearHttpOnlyAuthCookies(c);
+    clearCsrfCookie(c);
+
+    if (result.email) {
+      const profile = await appCtx.db.get<{ id: string }>(
+        `SELECT id FROM profiles WHERE LOWER(email) = LOWER($1)`,
+        [result.email],
+      );
+      if (profile) {
+        await writeAuditLog(appCtx, {
+          actorProfileId: profile.id,
+          actorRole: 'user',
+          action: 'auth.password_reset',
+          resourceType: 'profile',
+          resourceId: profile.id,
+          ip,
+        });
+      }
+    }
+
+    return c.json({ ok: true, data: { reset: true, email: result.email ?? null } });
   });
 
   app.post('/logout', async (c) => {

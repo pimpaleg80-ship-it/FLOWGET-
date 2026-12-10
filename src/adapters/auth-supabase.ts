@@ -307,18 +307,178 @@ export class SupabaseAuthProvider implements AuthProvider {
     };
   }
 
-  async requestPasswordReset(email: string, redirectTo?: string): Promise<void> {
-    await fetch(`${this.config.supabaseUrl}/auth/v1/recover`, {
-      method: 'POST',
+  async requestPasswordReset(email: string, redirectTo?: string): Promise<AuthErrorResult | void> {
+    const url = new URL(`${this.config.supabaseUrl}/auth/v1/recover`);
+    if (redirectTo) {
+      // GoTrue reads redirect_to from query string; keep JSON copy for older proxies.
+      url.searchParams.set('redirect_to', redirectTo);
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(url.toString(), {
+        method: 'POST',
+        headers: {
+          apikey: this.publicKey(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: email.toLowerCase(),
+          ...(redirectTo ? { redirect_to: redirectTo } : {}),
+        }),
+      });
+    } catch (err) {
+      console.error('[auth/supabase] password recovery request network error', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        code: 'RESET_EMAIL_FAILED',
+        message: 'Unable to send password reset email right now. Please try again.',
+      };
+    }
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      console.error('[auth/supabase] password recovery request failed', {
+        status: res.status,
+        body: text.slice(0, 300),
+      });
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code: 'RATE_LIMITED',
+          message: 'Too many reset emails requested recently. Please wait a few minutes and try again.',
+        };
+      }
+      return {
+        ok: false,
+        status: 502,
+        code: 'RESET_EMAIL_FAILED',
+        message: 'Unable to send password reset email right now. Please try again.',
+      };
+    }
+  }
+
+  async completePasswordReset(input: {
+    password: string;
+    accessToken?: string;
+    tokenHash?: string;
+  }): Promise<{ ok: true; email?: string } | AuthErrorResult> {
+    let token = input.accessToken?.trim() ?? '';
+
+    if (!token && input.tokenHash?.trim()) {
+      const verifyRes = await fetch(`${this.config.supabaseUrl}/auth/v1/verify`, {
+        method: 'POST',
+        headers: {
+          apikey: this.publicKey(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'recovery',
+          token_hash: input.tokenHash.trim(),
+        }),
+      }).catch(() => null);
+
+      if (!verifyRes) {
+        return {
+          ok: false,
+          status: 502,
+          code: 'RESET_FAILED',
+          message: 'Unable to reach sign-in service. Please try again.',
+        };
+      }
+
+      const verifyBody = (await verifyRes.json().catch(() => ({}))) as SupabaseSessionPayload & {
+        msg?: string;
+        error_description?: string;
+        message?: string;
+      };
+      if (!verifyRes.ok || !verifyBody.access_token) {
+        console.error('[auth/supabase] recovery token verification failed', {
+          status: verifyRes.status,
+          msg: verifyBody.msg ?? verifyBody.error_description ?? verifyBody.message,
+        });
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_RESET_TOKEN',
+          message: 'This password reset link is invalid or has expired. Please request a new one.',
+        };
+      }
+      token = verifyBody.access_token;
+    }
+
+    if (!token) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_RESET_TOKEN',
+        message: 'This password reset link is invalid or has expired. Please request a new one.',
+      };
+    }
+
+    const updateRes = await fetch(`${this.config.supabaseUrl}/auth/v1/user`, {
+      method: 'PUT',
       headers: {
         apikey: this.publicKey(),
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        email: email.toLowerCase(),
-        ...(redirectTo ? { redirect_to: redirectTo } : {}),
-      }),
+      body: JSON.stringify({ password: input.password }),
     }).catch(() => null);
+
+    if (!updateRes) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'RESET_FAILED',
+        message: 'Unable to update your password right now. Please try again.',
+      };
+    }
+
+    const updateBody = (await updateRes.json().catch(() => ({}))) as {
+      email?: string;
+      msg?: string;
+      error_description?: string;
+      message?: string;
+      error_code?: string;
+    };
+
+    if (!updateRes.ok) {
+      const rawMsg = updateBody.msg ?? updateBody.error_description ?? updateBody.message ?? '';
+      console.error('[auth/supabase] password update failed', {
+        status: updateRes.status,
+        error_code: updateBody.error_code,
+        msg: rawMsg,
+      });
+      if (updateRes.status === 401 || updateRes.status === 403 || /expired|invalid|jwt|session/i.test(rawMsg)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_RESET_TOKEN',
+          message: 'This password reset link is invalid or has expired. Please request a new one.',
+        };
+      }
+      if (/same_password|different from the old/i.test(rawMsg)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'SAME_PASSWORD',
+          message: 'New password must be different from your current password.',
+        };
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: 'RESET_FAILED',
+        message: 'Could not update your password. Choose at least 8 characters and try again.',
+      };
+    }
+
+    return { ok: true, email: updateBody.email };
   }
 
   async logoutSession(token: string): Promise<void> {

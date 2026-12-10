@@ -11,7 +11,7 @@ import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { drainAllJobs } from '../src/jobs/runner.ts';
 import type { ExtractedFace, FaceCandidateInput, FaceMatchResult, FaceSearchProvider } from '../src/ports/face-search.ts';
-import { decryptString, encryptString, hashSecret, sha256Hex } from '../src/security/crypto.ts';
+import { decryptString, encryptString, hashSecret, sha256Hex, signJwt } from '../src/security/crypto.ts';
 
 class StubPythonFaceProvider implements FaceSearchProvider {
   readonly providerName = 'python_local';
@@ -550,5 +550,138 @@ describe('Flowget local-first backend end-to-end', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('supports Supabase password recovery redirect_to query param, token_hash exchange, and password reset completion', async () => {
+    const origFetch = globalThis.fetch;
+    let seenRecoverUrl = '';
+    let rateLimitMode = false;
+
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes('/auth/v1/recover')) {
+        seenRecoverUrl = s;
+        if (rateLimitMode) {
+          return new Response(JSON.stringify({ msg: 'Email rate limit exceeded' }), { status: 429 });
+        }
+        return new Response('{}', { status: 200 });
+      }
+      if (s.endsWith('/auth/v1/verify')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { token_hash?: string; type?: string };
+        if (body.type === 'recovery' && body.token_hash === 'valid-hash-123') {
+          return new Response(
+            JSON.stringify({ access_token: 'recovery-access-jwt', user: { id: 'u1', email: 'supa@test.local' } }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error_description: 'Token expired' }), { status: 400 });
+      }
+      if (s.endsWith('/auth/v1/user') && init?.method === 'PUT') {
+        const hdrs = new Headers(init.headers);
+        if (hdrs.get('Authorization') === 'Bearer recovery-access-jwt') {
+          return new Response(JSON.stringify({ id: 'u1', email: 'supa@test.local' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error_description: 'JWT expired' }), { status: 401 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const supaCfg = loadConfig({
+        NODE_ENV: 'test',
+        AUTH_MODE: 'supabase',
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_ANON_KEY: 'sb_publishable_test_key',
+        SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_test_key',
+      });
+      const provider = new SupabaseAuthProvider(ctx.db, supaCfg);
+
+      const okSend = await provider.requestPasswordReset('supa@test.local', 'https://flowget.vercel.app/login');
+      assert.equal(okSend, undefined);
+      assert.equal(
+        new URL(seenRecoverUrl).searchParams.get('redirect_to'),
+        'https://flowget.vercel.app/login',
+      );
+
+      rateLimitMode = true;
+      const limited = await provider.requestPasswordReset('supa@test.local', 'https://flowget.vercel.app/login');
+      assert.equal(limited && !limited.ok ? limited.status : 0, 429);
+
+      const viaAccess = await provider.completePasswordReset({
+        password: 'NewSupaPassword123!',
+        accessToken: 'recovery-access-jwt',
+      });
+      assert.deepEqual(viaAccess, { ok: true, email: 'supa@test.local' });
+
+      const viaHash = await provider.completePasswordReset({
+        password: 'NewSupaPassword123!',
+        tokenHash: 'valid-hash-123',
+      });
+      assert.deepEqual(viaHash, { ok: true, email: 'supa@test.local' });
+
+      const badReset = await provider.completePasswordReset({
+        password: 'NewSupaPassword123!',
+        accessToken: 'expired-jwt',
+      });
+      assert.equal(badReset.ok, false);
+      if (!badReset.ok) {
+        assert.equal(badReset.status, 400);
+        assert.equal(badReset.code, 'INVALID_RESET_TOKEN');
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // End-to-end HTTP route flow in local mode: forgot-password -> reset-password -> login with new password
+    const forgotRes = await app.request('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'selfsignup@studio.test', redirect_to: 'http://localhost/login' }),
+    });
+    assert.equal(forgotRes.status, 200);
+
+    const profile = await ctx.db.get<{ id: string }>(
+      `SELECT id FROM profiles WHERE email = $1`,
+      ['selfsignup@studio.test'],
+    );
+    assert.ok(profile);
+
+    const recoveryToken = signJwt(
+      { sub: profile.id, email: 'selfsignup@studio.test', typ: 'recovery' },
+      ctx.config.jwtSecret,
+      300,
+    );
+
+    const badTokenRes = await app.request('/api/v1/auth/reset-password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'NewSelfPassword123!', access_token: 'invalid-recovery-token' }),
+    });
+    assert.equal(badTokenRes.status, 400);
+
+    const resetRes = await app.request('/api/v1/auth/reset-password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'NewSelfPassword123!', access_token: recoveryToken }),
+    });
+    assert.equal(resetRes.status, 200);
+    const resetJson = (await resetRes.json()) as { ok: boolean; data: { reset: boolean; email: string } };
+    assert.equal(resetJson.ok, true);
+    assert.equal(resetJson.data.reset, true);
+    assert.equal(resetJson.data.email, 'selfsignup@studio.test');
+
+    const oldPwLogin = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'selfsignup@studio.test', password: 'SelfPassword123!' }),
+    });
+    assert.equal(oldPwLogin.status, 401);
+
+    const newPwLogin = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'selfsignup@studio.test', password: 'NewSelfPassword123!' }),
+    });
+    assert.equal(newPwLogin.status, 200);
   });
 });

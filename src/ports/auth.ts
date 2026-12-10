@@ -46,7 +46,12 @@ export interface AuthProvider {
     fullName: string;
   }): Promise<SignupResult | AuthErrorResult>;
   refreshSession?(refreshToken: string): Promise<AuthTokenResult | null>;
-  requestPasswordReset?(email: string, redirectTo?: string): Promise<void>;
+  requestPasswordReset?(email: string, redirectTo?: string): Promise<AuthErrorResult | void>;
+  completePasswordReset?(input: {
+    password: string;
+    accessToken?: string;
+    tokenHash?: string;
+  }): Promise<{ ok: true; email?: string } | AuthErrorResult>;
   logoutSession?(token: string): Promise<void>;
   bootstrapAdmin?(email: string, password: string, fullName?: string): Promise<{ profileId: string }>;
 }

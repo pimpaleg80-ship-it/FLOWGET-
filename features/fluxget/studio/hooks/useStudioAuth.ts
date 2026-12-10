@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toFriendlyErrorMessage } from '../../shared/utils/errorMessage.ts';
+import { csrfHeaders } from '../../shared/utils/csrf.ts';
 import type { StudioSession } from '../../shared/types/studio.ts';
 
 const STUDIO_UI_SESSION_KEY = 'fg-studio-session';
@@ -78,12 +79,22 @@ export function useStudioAuth() {
   useEffect(() => {
     let active = true;
     const validateOrHydrate = async () => {
+      // Skip the API call when there's no stored session to validate.
+      // Prevents 401/400 console noise on public pages for unauthenticated visitors.
+      const stored = readStoredSession();
+      if (!stored) {
+        if (active && session) {
+          saveSessionMeta(null);
+          setSession(null);
+        }
+        return;
+      }
       try {
         let res = await fetch('/api/v1/auth/me', { credentials: 'include' });
         if (res.status === 401) {
           const refRes = await fetch('/api/v1/auth/refresh', {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...csrfHeaders() },
             credentials: 'include',
             body: JSON.stringify({}),
           });
@@ -216,6 +227,44 @@ export function useStudioAuth() {
     }
   }, []);
 
+  const completePasswordReset = useCallback(
+    async (input: {
+      password: string;
+      accessToken?: string;
+      tokenHash?: string;
+    }): Promise<{ ok: boolean; email?: string; error?: string }> => {
+      try {
+        const res = await fetch('/api/v1/auth/reset-password', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...csrfHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            password: input.password,
+            ...(input.accessToken ? { access_token: input.accessToken } : {}),
+            ...(input.tokenHash ? { token_hash: input.tokenHash } : {}),
+          }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { email?: string | null };
+          error?: { message?: string };
+        };
+        if (!res.ok || !json.ok) {
+          return {
+            ok: false,
+            error: toFriendlyErrorMessage(json.error?.message, 'Could not update your password. Please try again.'),
+          };
+        }
+        saveSessionMeta(null);
+        setSession(null);
+        return { ok: true, email: json.data?.email ?? undefined };
+      } catch {
+        return { ok: false, error: 'Unable to reach sign-in service. Please try again.' };
+      }
+    },
+    [],
+  );
+
   const signOut = useCallback(async () => {
     try {
       await fetch('/api/v1/auth/logout', {
@@ -235,6 +284,7 @@ export function useStudioAuth() {
     signInWithPassword,
     signUpWithPassword,
     requestPasswordReset,
+    completePasswordReset,
     signOut,
   };
 }

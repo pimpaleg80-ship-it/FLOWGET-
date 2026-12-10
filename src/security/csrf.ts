@@ -70,6 +70,7 @@ export function csrfProtection(config: AppContext['config']) {
       path === '/api/v1/auth/signup' ||
       path === '/api/v1/auth/refresh' ||
       path === '/api/v1/auth/forgot-password' ||
+      path === '/api/v1/auth/reset-password' ||
       path === '/api/v1/auth/logout'
     ) {
       await next();

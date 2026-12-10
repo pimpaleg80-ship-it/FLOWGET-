@@ -42,10 +42,25 @@ function LegacyWebsiteRedirect() {
 }
 
 function RouteSync() {
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const navigate = useNavigate();
 
   useEffect(() => {
+    // Bounce Supabase password-recovery callbacks (even if Site URL falls back to `/`) onto /login.
+    const hashParams = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+    const searchParams = new URLSearchParams(search);
+    const isRecoveryRedirect =
+      hashParams.get('type') === 'recovery' ||
+      searchParams.get('type') === 'recovery' ||
+      hashParams.get('error_code') === 'otp_expired' ||
+      searchParams.get('error_code') === 'otp_expired' ||
+      hashParams.get('error') === 'access_denied' ||
+      searchParams.get('error') === 'access_denied';
+    if (isRecoveryRedirect && pathname !== '/login') {
+      navigate(`/login${search}${hash}`, { replace: true });
+      return;
+    }
+
     const mapped = LEGACY_HASH_ROUTES[hash];
     if (mapped && (pathname === '/' || pathname === '/fluxget-website.html')) {
       navigate(mapped, { replace: true });
@@ -89,7 +104,7 @@ function RouteSync() {
       s.defer = true;
       document.body.appendChild(s);
     }
-  }, [pathname, hash, navigate]);
+  }, [pathname, search, hash, navigate]);
 
   return null;
 }

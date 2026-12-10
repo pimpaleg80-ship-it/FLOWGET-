@@ -117,6 +117,37 @@ export class LocalAuthProvider implements AuthProvider {
     // Local mode has no mailer; handled silently to match Supabase non-enumeration behavior.
   }
 
+  async completePasswordReset(input: {
+    password: string;
+    accessToken?: string;
+    tokenHash?: string;
+  }): Promise<{ ok: true; email?: string } | AuthErrorResult> {
+    const raw = (input.accessToken || input.tokenHash || '').trim();
+    const claims = raw ? verifyJwt<{ sub?: string; email?: string; typ?: string }>(raw, this.config.jwtSecret) : null;
+    if (!claims?.sub || claims.typ !== 'recovery') {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_RESET_TOKEN',
+        message: 'This password reset link is invalid or has expired. Please request a new one.',
+      };
+    }
+    const now = new Date().toISOString();
+    const res = await this.db.run(
+      `UPDATE profiles SET password_hash = $1, updated_at = $2 WHERE id = $3`,
+      [hashSecret(input.password), now, claims.sub],
+    );
+    if (res.changes === 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_RESET_TOKEN',
+        message: 'This password reset link is invalid or has expired. Please request a new one.',
+      };
+    }
+    return { ok: true, email: claims.email };
+  }
+
   async logoutSession(_token: string): Promise<void> {
     // Stateless local JWTs expire naturally and are cleared client-side.
   }

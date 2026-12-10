@@ -2,13 +2,15 @@ import React, { useEffect, useState } from "react";
 import { toFriendlyErrorMessage } from "../../features/fluxget/shared/utils/errorMessage.ts";
 import "../styles/fluxget-studio-auth.css";
 
-export type AuthView = "signin" | "create" | "forgot" | "ready";
+export type AuthView = "signin" | "create" | "forgot" | "reset" | "ready";
 
 export interface FluxgetStudioAuthProps {
   /** Set true when mounted beneath your existing site navbar (hides internal top brand bar) */
   hasExternalNavbar?: boolean;
   /** Initial tab to display */
-  initialView?: "signin" | "create";
+  initialView?: "signin" | "create" | "forgot" | "reset";
+  /** Initial error message to display (e.g. expired recovery link) */
+  initialError?: string | null;
   /** Wire to your existing Sign In handler */
   onSignIn?: (credentials: { email: string; password: string }) => Promise<void> | void;
   /** Wire to your existing Create Account handler */
@@ -19,6 +21,8 @@ export interface FluxgetStudioAuthProps {
   }) => Promise<void> | void;
   /** Wire to your existing Forgot Password handler */
   onForgotPassword?: (email: string) => Promise<void> | void;
+  /** Wire to your password recovery completion handler; may return account email */
+  onResetPassword?: (payload: { newPassword: string }) => Promise<string | void> | void;
   /** Optional custom image base path (defaults to "/images/auth") */
   imageBasePath?: string;
 }
@@ -35,9 +39,11 @@ const SLIDE_DURATION_MS = 7500;
 export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
   hasExternalNavbar = true,
   initialView = "signin",
+  initialError = null,
   onSignIn,
   onCreateAccount,
   onForgotPassword,
+  onResetPassword,
   imageBasePath = "/images/auth",
 }) => {
   const [view, setView] = useState<AuthView>(initialView);
@@ -56,10 +62,23 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
 
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotMessage, setForgotMessage] = useState<string | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirm, setResetConfirm] = useState("");
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [signinNotice, setSigninNotice] = useState<string | null>(null);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [submitting, setSubmitting] = useState(false);
   const [sessionUser, setSessionUser] = useState<{ name: string; email: string } | null>(null);
+
+  useEffect(() => {
+    if (initialView === "reset" || initialView === "forgot") {
+      setView(initialView);
+    }
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialView, initialError]);
 
   // Auto-cycle full-screen photography
   useEffect(() => {
@@ -84,6 +103,7 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
   const switchView = (next: AuthView) => {
     setError(null);
     setForgotMessage(null);
+    setSigninNotice(null);
     setView(next);
   };
 
@@ -163,6 +183,38 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
       setForgotMessage(`Reset link sent to ${email}.`);
     } catch (err) {
       setError(toFriendlyErrorMessage(err, "Unable to send reset link. Please try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resetPassword.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (resetPassword !== resetConfirm) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (!onResetPassword) {
+        throw new Error("Password reset is currently unavailable.");
+      }
+      const recoveredEmail = await onResetPassword({ newPassword: resetPassword });
+      setResetPassword("");
+      setResetConfirm("");
+      if (typeof recoveredEmail === "string" && recoveredEmail) {
+        setSignInEmail(recoveredEmail);
+      }
+      setView("signin");
+      setSigninNotice("Your password has been updated. Sign in with your new password.");
+    } catch (err) {
+      setError(toFriendlyErrorMessage(err, "Could not update your password. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -349,6 +401,11 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
                             {error}
                           </p>
                         )}
+                        {signinNotice && (
+                          <p className="rounded-xl bg-[#FACC15]/25 px-3.5 py-2.5 text-xs text-[#78002E]">
+                            {signinNotice}
+                          </p>
+                        )}
 
                         <div className="pt-1">
                           <button
@@ -441,6 +498,11 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
                             {error}
                           </p>
                         )}
+                        {signinNotice && (
+                          <p className="rounded-xl bg-[#FACC15]/25 px-3.5 py-2.5 text-xs text-[#78002E]">
+                            {signinNotice}
+                          </p>
+                        )}
 
                         <div className="pt-1">
                           <button
@@ -498,6 +560,11 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
                             {error}
                           </p>
                         )}
+                        {signinNotice && (
+                          <p className="rounded-xl bg-[#FACC15]/25 px-3.5 py-2.5 text-xs text-[#78002E]">
+                            {signinNotice}
+                          </p>
+                        )}
                         {forgotMessage && (
                           <p className="rounded-xl bg-[#FACC15]/25 px-3.5 py-2.5 text-xs text-[#78002E]">
                             {forgotMessage}
@@ -510,6 +577,89 @@ export const FluxgetStudioAuth: React.FC<FluxgetStudioAuthProps> = ({
                           className="flux-cta-primary font-display w-full rounded-full py-3.5 text-[14px] font-semibold tracking-wide text-white disabled:opacity-60"
                         >
                           {submitting ? "Sending..." : "Send reset link"}
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
+                  {/* SET NEW PASSWORD (FROM RECOVERY LINK) */}
+                  {view === "reset" && (
+                    <div className="flux-panel-fade space-y-5">
+                      <button
+                        type="button"
+                        onClick={() => switchView("signin")}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#78002E]/55 transition-colors hover:text-[#78002E]"
+                      >
+                        ← Back to sign in
+                      </button>
+
+                      <div className="space-y-1">
+                        <h1 className="font-display text-[24px] font-bold tracking-[-0.02em] text-[#78002E]">
+                          Set new password
+                        </h1>
+                        <p className="text-[13px] text-[#78002E]/55">
+                          Choose a new password for your studio account.
+                        </p>
+                      </div>
+
+                      <form onSubmit={handleResetSubmit} className="space-y-4" noValidate>
+                        <div className="space-y-1.5">
+                          <label htmlFor="flux-reset-password" className="block text-[12px] font-medium text-[#78002E]/75">
+                            New password
+                          </label>
+                          <div className="flux-field-shell flex items-center gap-2 rounded-[14px] px-4 py-3">
+                            <input
+                              id="flux-reset-password"
+                              type={showResetPw ? "text" : "password"}
+                              autoComplete="new-password"
+                              minLength={8}
+                              required
+                              value={resetPassword}
+                              onChange={(e) => setResetPassword(e.target.value)}
+                              placeholder="Min. 8 characters"
+                              className="w-full bg-transparent text-[14px] text-[#78002E] placeholder:text-[#78002E]/30 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowResetPw((s) => !s)}
+                              className="text-[11px] font-medium text-[#78002E]/45 transition-colors hover:text-[#78002E]"
+                            >
+                              {showResetPw ? "Hide" : "Show"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label htmlFor="flux-reset-confirm" className="block text-[12px] font-medium text-[#78002E]/75">
+                            Confirm password
+                          </label>
+                          <div className="flux-field-shell rounded-[14px] px-4 py-3">
+                            <input
+                              id="flux-reset-confirm"
+                              type={showResetPw ? "text" : "password"}
+                              autoComplete="new-password"
+                              minLength={8}
+                              required
+                              value={resetConfirm}
+                              onChange={(e) => setResetConfirm(e.target.value)}
+                              placeholder="Re-enter password"
+                              className="w-full bg-transparent text-[14px] text-[#78002E] placeholder:text-[#78002E]/30 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        {error && (
+                          <p className="rounded-xl bg-[#FFF1F2] px-3.5 py-2.5 text-xs text-rose-600">
+                            {error}
+                          </p>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className="flux-cta-primary font-display w-full rounded-full py-3.5 text-[14px] font-semibold tracking-wide text-white disabled:opacity-60"
+                        >
+                          {submitting ? "Updating password..." : "Update password"}
                         </button>
                       </form>
                     </div>

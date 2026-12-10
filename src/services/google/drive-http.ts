@@ -45,8 +45,10 @@ export async function fetchWithDriveBackoff(url: string, init: RequestInit, retr
       }
       return res;
     }
-    const baseMs = Math.min(12_000, 400 * 2 ** attempt);
-    const jitter = Math.floor(Math.random() * 350);
+    const retryAfterSec = Number(res.headers.get('retry-after') ?? '');
+    const retryAfterMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 0;
+    const baseMs = Math.min(6_000, Math.max(retryAfterMs, 400 * 2 ** attempt));
+    const jitter = Math.floor(Math.random() * 250);
     await sleep(baseMs + jitter);
   }
   throw new GoogleDriveApiError('DRIVE_UNREACHABLE', 'Google Drive request failed after retries', 502);

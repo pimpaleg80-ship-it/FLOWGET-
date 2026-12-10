@@ -489,4 +489,74 @@ describe('FLUXGET Two Photo Deletion Options', () => {
     assert.equal(usageAfter.media_count, 0);
     assert.equal(usageAfter.storage_bytes, 0);
   });
+
+  it('7. permanent bulk delete handles 60 photos via batched SQL + throttled Drive calls', async () => {
+    deletedStorageIds.length = 0;
+    const bulkIds: string[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      bulkIds.push(
+        await seedPhoto({
+          eventId: albumBId,
+          storageObjectId: `drive-bulk-${i}`,
+          thumbDriveId: `drive-bulk-thumb-${i}`,
+        }),
+      );
+    }
+
+    const res = await app.request(`/api/albums/${albumBId}/media/batch-delete`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ file_ids: bulkIds, mode: 'delete_permanently' }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { data: { deleted_count: number; mode: string } };
+    assert.equal(body.data.deleted_count, 60);
+    assert.equal(body.data.mode, 'delete_permanently');
+    assert.equal(deletedStorageIds.length, 120);
+  });
+
+  it('8. POST /api/albums/:albumId/delete supports gallery-only (keep Drive) vs permanent Drive delete & recovers stuck albums', async () => {
+    deletedStorageIds.length = 0;
+    const keepPhoto = await seedPhoto({
+      eventId: albumAId,
+      storageObjectId: 'drive-keep-album-1',
+      thumbDriveId: 'drive-keep-thumb-1',
+    });
+    assert.ok(keepPhoto);
+
+    // Option 1: delete from gallery only -> Drive untouched, album disappears cleanly
+    const resKeep = await app.request(`/api/albums/${albumAId}/delete`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm: true, delete_drive_files: false }),
+    });
+    assert.equal(resKeep.status, 200);
+    assert.equal(deletedStorageIds.length, 0);
+    const checkKeep = await app.request(`/api/albums/${albumAId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(checkKeep.status, 404);
+
+    // Option 2: permanent album delete including stuck 'deleting' state -> deletes Drive files & album
+    await seedPhoto({
+      eventId: albumBId,
+      storageObjectId: 'drive-perm-album-1',
+      thumbDriveId: 'drive-perm-thumb-1',
+    });
+    await ctx.db.run(`UPDATE events SET status = 'deleting' WHERE id = $1`, [albumBId]);
+
+    const resPerm = await app.request(`/api/albums/${albumBId}/delete`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm: true, delete_drive_files: true }),
+    });
+    assert.equal(resPerm.status, 200);
+    assert.equal(deletedStorageIds.includes('drive-perm-album-1'), true);
+    assert.equal(deletedStorageIds.includes('drive-perm-thumb-1'), true);
+
+    const checkPerm = await app.request(`/api/albums/${albumBId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(checkPerm.status, 404);
+  });
 });

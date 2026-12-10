@@ -84,8 +84,6 @@ export function StudioPage() {
     if (e) return formatDriveRedirectError(e);
     return null;
   });
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deleteDriveFiles, setDeleteDriveFiles] = useState(false);
   const [entitlement, setEntitlement] = useState<StudioEntitlement | null>(null);
   const [entitlementLoading, setEntitlementLoading] = useState(true);
   const [members, setMembers] = useState<EventMemberDto[]>([]);
@@ -93,6 +91,8 @@ export function StudioPage() {
   const [cleanupJobs, setCleanupJobs] = useState<studioService.CleanupJobSummary[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [deleteTarget, setDeleteTarget] = useState<{
+    subjectType?: 'photo' | 'album';
+    albumId?: string;
     fileIds: string[];
     label: string;
     onSuccess?: () => void;
@@ -649,8 +649,28 @@ export function StudioPage() {
     deleteInFlightRef.current = true;
     setDeleteBusy(true);
     setDeleteError(null);
-    const removedIds = new Set(deleteTarget.fileIds);
     try {
+      if (deleteTarget.subjectType === 'album') {
+        const targetAlbumId = deleteTarget.albumId ?? activeEvent.id;
+        await studioService.deleteStudioEvent(
+          activeSession,
+          targetAlbumId,
+          mode === 'delete_permanently',
+        );
+        setLightboxIndex(null);
+        setMediaItems([]);
+        setMediaTotal(0);
+        await loadWorkspace(false);
+        setDeleteTarget(null);
+        flash(
+          mode === 'delete_permanently'
+            ? 'Album deleted permanently (Google Drive)'
+            : 'Album deleted from gallery (Google Drive untouched)',
+        );
+        return;
+      }
+
+      const removedIds = new Set(deleteTarget.fileIds);
       await studioService.deleteStudioMediaBatch(activeSession, activeEvent.id, deleteTarget.fileIds, mode);
       setLightboxIndex(null);
       setMediaItems((prev) => prev.filter((item) => !removedIds.has(item.id)));
@@ -903,8 +923,8 @@ export function StudioPage() {
                 setMediaLoading(true);
               }
               setSelectedId(id);
-              setConfirmDeleteId(null);
-              setDeleteDriveFiles(false);
+              setDeleteTarget(null);
+              setDeleteError(null);
               setMediaQuery((q) => ({ ...q, page: 1 }));
             }}
             onCreate={handleCreate}
@@ -1054,7 +1074,15 @@ export function StudioPage() {
                       <button
                         type="button"
                         className="fg-btn flex items-center gap-1.5 !px-3.5 !py-2 !text-[13px]"
-                        onClick={() => setConfirmDeleteId(activeEvent.id)}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget({
+                            subjectType: 'album',
+                            albumId: activeEvent.id,
+                            fileIds: [],
+                            label: activeEvent.name,
+                          });
+                        }}
                       >
                         <Trash2 size={14} aria-hidden="true" />
                         Delete
@@ -1072,54 +1100,6 @@ export function StudioPage() {
                     )}
                   </div>
                 </div>
-
-                {confirmDeleteId === activeEvent.id && (
-                  <div
-                    className="grid gap-3 rounded-2xl border p-4"
-                    style={{ borderColor: '#fda4af', background: '#fff1f2' }}
-                  >
-                    <div className="text-[13.5px] font-bold text-rose-900">
-                      Confirm deleting &ldquo;{activeEvent.name}&rdquo;?
-                    </div>
-                    <label className="flex items-center gap-2 text-[12.5px] text-rose-900">
-                      <input
-                        type="checkbox"
-                        checked={deleteDriveFiles}
-                        onChange={(e) => setDeleteDriveFiles(e.target.checked)}
-                      />
-                      Also delete original photo &amp; video files inside Google Drive (unchecked keeps your Drive files untouched)
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="fg-btn pri flex items-center gap-1.5 !px-4 !py-2 !text-[13px]"
-                        onClick={() =>
-                          void studioService
-                            .deleteStudioEvent(activeSession, activeEvent.id, deleteDriveFiles)
-                            .then(async () => {
-                              setConfirmDeleteId(null);
-                              setDeleteDriveFiles(false);
-                              await loadWorkspace(false);
-                              flash('Album deleted');
-                            })
-                        }
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                        Confirm permanent delete
-                      </button>
-                      <button
-                        type="button"
-                        className="fg-btn !px-3.5 !py-2 !text-[13px]"
-                        onClick={() => {
-                          setConfirmDeleteId(null);
-                          setDeleteDriveFiles(false);
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 <div
                   className="flex flex-wrap items-center gap-4 border-t pt-3.5 text-[13px]"
@@ -1325,10 +1305,11 @@ export function StudioPage() {
       />
 
       <PhotoDeleteDialog
-        key={deleteTarget?.fileIds.join(',') ?? 'closed'}
+        key={deleteTarget?.subjectType === 'album' ? `album:${deleteTarget.albumId}` : (deleteTarget?.fileIds.join(',') ?? 'closed')}
         open={Boolean(deleteTarget)}
         label={deleteTarget?.label ?? ''}
         count={deleteTarget?.fileIds.length ?? 0}
+        subjectType={deleteTarget?.subjectType ?? 'photo'}
         busy={deleteBusy}
         error={deleteError}
         onClose={() => {

@@ -215,13 +215,13 @@ export async function deleteStudioEvent(
   albumId: string,
   deleteDriveFiles = false,
 ): Promise<void> {
-  const res = await fetch(`/api/albums/${albumId}`, {
-    method: 'DELETE',
+  const res = await fetch(`/api/albums/${albumId}/delete`, {
+    method: 'POST',
     headers: { ...headers(session.token), 'content-type': 'application/json' },
     credentials: 'same-origin',
     body: JSON.stringify({ confirm: true, delete_drive_files: deleteDriveFiles }),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Delete album failed'));
+  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Could not delete album. Please try again.'));
 }
 
 export async function listEventMedia(
@@ -571,22 +571,33 @@ export async function deleteStudioMediaBatch(
   mode: 'remove_from_album' | 'delete_permanently' = 'remove_from_album',
 ): Promise<void> {
   if (fileIds.length === 0) return;
-
-  const res = await fetch(`/api/albums/${albumId}/media/batch-delete`, {
-    method: 'POST',
-    headers: { ...headers(session.token), 'content-type': 'application/json' },
-    credentials: 'same-origin',
-    body: JSON.stringify({ file_ids: fileIds, mode }),
-  });
-  if (!res.ok) {
-    throw new Error(
-      await parseErrorMessage(
-        res,
-        mode === 'delete_permanently'
-          ? 'Could not permanently delete the photo. Please try again.'
-          : 'Could not remove the photo from this album. Please try again.',
-      ),
-    );
+  // Chunk bulk deletes into groups of 20 so Drive write quotas and serverless timeouts never fail whole-gallery selections.
+  const chunkSize = mode === 'delete_permanently' ? 20 : 100;
+  for (let i = 0; i < fileIds.length; i += chunkSize) {
+    const batch = fileIds.slice(i, i + chunkSize);
+    let attempt = 0;
+    while (true) {
+      const res = await fetch(`/api/albums/${albumId}/media/batch-delete`, {
+        method: 'POST',
+        headers: { ...headers(session.token), 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ file_ids: batch, mode }),
+      });
+      if (res.ok) break;
+      if (res.status === 429 && attempt < 2) {
+        attempt += 1;
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
+      }
+      throw new Error(
+        await parseErrorMessage(
+          res,
+          mode === 'delete_permanently'
+            ? 'Could not permanently delete the photo. Please try again.'
+            : 'Could not remove the photo from this album. Please try again.',
+        ),
+      );
+    }
   }
 }
 

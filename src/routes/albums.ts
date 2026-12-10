@@ -318,14 +318,15 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       );
     }
 
-    const existing = await appCtx.db.get<{ id: string }>(
-      `SELECT id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
+    const existing = await appCtx.db.get<{ id: string; drive_folder_id: string | null }>(
+      `SELECT id, drive_folder_id FROM events WHERE id = $1 AND photographer_id = $2 AND deleted_at IS NULL`,
       [albumId, actor.photographerId],
     );
     if (!existing) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Album not found' } }, 404);
 
     const now = new Date().toISOString();
-    const deleteDriveFiles = body.delete_drive_files === true;
+    const deleteDriveFiles =
+      body.delete_drive_files === true || c.req.query('delete_drive_files') === 'true';
 
     await appCtx.db.transaction(async (tx) => {
       await tx.run(
@@ -343,17 +344,21 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
     });
 
     if (deleteDriveFiles) {
-      const assets = await appCtx.db.query<{ id: string }>(
-        `SELECT id FROM photo_assets WHERE event_id = $1 AND deleted_at IS NULL`,
-        [albumId],
-      );
-      await media.deleteMediaItems(
-        actor.photographerId,
-        albumId,
-        assets.map((a) => a.id),
-        'delete_permanently',
-      );
-      await appCtx.db.run(`UPDATE events SET deleted_at = $1, updated_at = $1 WHERE id = $2`, [now, albumId]);
+      try {
+        await media.deleteAlbumMediaPermanently(
+          actor.photographerId,
+          albumId,
+          existing.drive_folder_id,
+        );
+        await appCtx.db.run(`UPDATE events SET deleted_at = $1, updated_at = $1 WHERE id = $2`, [now, albumId]);
+      } catch (err) {
+        console.error('[albums] album permanent deletion failed:', err);
+        if (err instanceof GoogleDriveApiError) {
+          return handleDriveError(c, err);
+        }
+        const msg = sanitizeUserErrorMessage(err, 'Unable to delete album files cleanly. Please try again.');
+        return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
+      }
     } else {
       await enqueueJob(appCtx.db, {
         eventId: albumId,
@@ -377,6 +382,7 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
 
   app.delete('/delete', (c) => handleDelete(c));
   app.delete('/:albumId', (c) => handleDelete(c, c.req.param('albumId')));
+  app.post('/:albumId/delete', (c) => handleDelete(c, c.req.param('albumId')));
 
   // ---------------------------------------------------------------------------
   // Album Media Gallery, Thumbnails, Range Streaming, Original Download
@@ -477,6 +483,12 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
     } catch (err) {
       console.error('[albums] photo deletion failed:', err);
+      if (err instanceof GoogleDriveApiError && err.httpStatus === 429) {
+        return c.json(
+          { ok: false, error: { code: err.code, message: err.message } },
+          429,
+        );
+      }
       const msg = sanitizeUserErrorMessage(err, 'Unable to delete photo. Please try again.');
       return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }
@@ -500,6 +512,12 @@ export function createAlbumRoutes(appCtx: AppContext): Hono {
       return c.json({ ok: true, data: { deleted_count: res.deletedCount, mode: res.mode } });
     } catch (err) {
       console.error('[albums] photo deletion failed:', err);
+      if (err instanceof GoogleDriveApiError && err.httpStatus === 429) {
+        return c.json(
+          { ok: false, error: { code: err.code, message: err.message } },
+          429,
+        );
+      }
       const msg = sanitizeUserErrorMessage(err, 'Unable to delete photo. Please try again.');
       return c.json({ ok: false, error: { code: 'DELETE_FAILED', message: msg } }, 502);
     }

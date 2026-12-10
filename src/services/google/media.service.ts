@@ -6,6 +6,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { ZipArchive } from 'archiver';
 import { previewPath, type AppContext } from '../../context.ts';
 import { hashIpDaily } from '../security/token-hash.service.ts';
+import { GoogleDriveApiError } from './drive-http.ts';
 
 export interface MediaListQuery {
   page?: number;
@@ -71,6 +72,21 @@ function safeContentDisposition(type: 'inline' | 'attachment', filename: string)
   const ascii = filename.replace(/["\r\n\\]/g, '_').replace(/[^\x20-\x7e]/g, '_');
   const utf8 = encodeURIComponent(filename);
   return `${type}; filename="${ascii}"; filename*=UTF-8''${utf8}`;
+}
+
+async function runThrottled<T>(
+  items: T[],
+  worker: (item: T) => Promise<void>,
+  concurrency = 3,
+  pauseMs = 50,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += concurrency) {
+    const slice = items.slice(i, i + concurrency);
+    await Promise.all(slice.map(worker));
+    if (pauseMs > 0 && i + concurrency < items.length) {
+      await new Promise((r) => setTimeout(r, pauseMs));
+    }
+  }
 }
 
 export class MediaService {
@@ -461,6 +477,83 @@ export class MediaService {
     });
   }
 
+  private async removeLocalPreviewFiles(asset: MediaAssetRow): Promise<void> {
+    const thumbPath = previewPath(this.ctx.config, asset.event_id, asset.id, 'thumb');
+    const medPath = previewPath(this.ctx.config, asset.event_id, asset.id, 'medium');
+    const largePath = path.join(path.dirname(thumbPath), `${asset.id}_large.webp`);
+    await Promise.all([
+      fsp.rm(thumbPath, { force: true }).catch(() => null),
+      fsp.rm(medPath, { force: true }).catch(() => null),
+      fsp.rm(largePath, { force: true }).catch(() => null),
+    ]);
+  }
+
+  private async deleteDatabaseRecordsTx(targets: MediaAssetRow[]): Promise<void> {
+    if (targets.length === 0) return;
+    const now = new Date().toISOString();
+    const targetIds = targets.map((t) => t.id);
+    const eventIds = Array.from(new Set(targets.map((t) => t.event_id)));
+    const idPlaceholders = targetIds.map((_, i) => `$${i + 1}`).join(', ');
+    const eventPlaceholders = eventIds.map((_, i) => `$${i + 2}`).join(', ');
+    const coverPlaceholders = targetIds.map((_, i) => `$${i + 2 + eventIds.length}`).join(', ');
+
+    await this.ctx.db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE events SET cover_file_id = NULL, updated_at = $1
+         WHERE id IN (${eventPlaceholders}) AND cover_file_id IN (${coverPlaceholders})`,
+        [now, ...eventIds, ...targetIds],
+      );
+      await tx.run(`DELETE FROM face_index_records WHERE photo_asset_id IN (${idPlaceholders})`, targetIds);
+      await tx.run(`DELETE FROM processing_jobs WHERE photo_asset_id IN (${idPlaceholders})`, targetIds);
+      await tx.run(`DELETE FROM download_logs WHERE photo_asset_id IN (${idPlaceholders})`, targetIds);
+      await tx.run(`DELETE FROM upload_sessions WHERE photo_asset_id IN (${idPlaceholders})`, targetIds);
+      for (const evId of eventIds) {
+        const evTargets = targets.filter((t) => t.event_id === evId);
+        const keys = Array.from(new Set(evTargets.map((t) => t.storage_object_id).filter(Boolean)));
+        const hashes = Array.from(new Set(evTargets.map((t) => t.sha256_hash).filter(Boolean))) as string[];
+        if (keys.length > 0) {
+          const kp = keys.map((_, i) => `$${i + 2}`).join(', ');
+          await tx.run(
+            `DELETE FROM upload_sessions WHERE event_id = $1 AND status != 'completed' AND temp_storage_key IN (${kp})`,
+            [evId, ...keys],
+          );
+        }
+        if (hashes.length > 0) {
+          const hp = hashes.map((_, i) => `$${i + 2}`).join(', ');
+          await tx.run(
+            `DELETE FROM upload_sessions WHERE event_id = $1 AND status != 'completed' AND sha256_hash IN (${hp})`,
+            [evId, ...hashes],
+          );
+        }
+      }
+      await tx.run(
+        `UPDATE c2c_transfer_jobs SET photo_asset_id = NULL, updated_at = $1 WHERE photo_asset_id IN (${idPlaceholders})`,
+        [now, ...targetIds],
+      );
+      await tx.run(`DELETE FROM photo_assets WHERE id IN (${idPlaceholders})`, targetIds);
+    });
+  }
+
+  private async markDeletingBatch(ids: string[], now: string): Promise<void> {
+    if (ids.length === 0) return;
+    const placeholders = ids.map((_, i) => `$${i + 2}`).join(', ');
+    await this.ctx.db.run(
+      `UPDATE photo_assets SET status = 'deleting', deletion_error = NULL, updated_at = $1 WHERE id IN (${placeholders})`,
+      [now, ...ids],
+    );
+  }
+
+  private async recordDeletionErrorBatch(ids: string[], msg: string): Promise<void> {
+    if (ids.length === 0) return;
+    const truncated = msg.slice(0, 500);
+    const now = new Date().toISOString();
+    const placeholders = ids.map((_, i) => `$${i + 3}`).join(', ');
+    await this.ctx.db.run(
+      `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id IN (${placeholders})`,
+      [truncated, now, ...ids],
+    ).catch(() => null);
+  }
+
   async deleteMediaItems(
     photographerId: string,
     albumId: string,
@@ -492,140 +585,131 @@ export class MediaService {
 
     const now = new Date().toISOString();
 
-    const removeLocalPreviewFiles = async (asset: MediaAssetRow) => {
-      const thumbPath = previewPath(this.ctx.config, asset.event_id, asset.id, 'thumb');
-      const medPath = previewPath(this.ctx.config, asset.event_id, asset.id, 'medium');
-      const largePath = path.join(path.dirname(thumbPath), `${asset.id}_large.webp`);
-      await Promise.all([
-        fsp.rm(thumbPath, { force: true }).catch(() => null),
-        fsp.rm(medPath, { force: true }).catch(() => null),
-        fsp.rm(largePath, { force: true }).catch(() => null),
-      ]);
-    };
-
-    const deleteDatabaseRecordsTx = async (targets: MediaAssetRow[]) => {
-      await this.ctx.db.transaction(async (tx) => {
-        for (const asset of targets) {
-          await tx.run(
-            `UPDATE events SET cover_file_id = NULL, updated_at = $1 WHERE id = $2 AND cover_file_id = $3`,
-            [now, asset.event_id, asset.id],
-          );
-          await tx.run(`DELETE FROM face_index_records WHERE photo_asset_id = $1`, [asset.id]);
-          await tx.run(`DELETE FROM processing_jobs WHERE photo_asset_id = $1`, [asset.id]);
-          await tx.run(`DELETE FROM download_logs WHERE photo_asset_id = $1`, [asset.id]);
-          await tx.run(
-            `DELETE FROM upload_sessions
-             WHERE photo_asset_id = $1
-                OR (event_id = $2 AND status != 'completed' AND (temp_storage_key = $3 OR sha256_hash = $4))`,
-            [asset.id, asset.event_id, asset.storage_object_id, asset.sha256_hash],
-          );
-          await tx.run(
-            `UPDATE c2c_transfer_jobs SET photo_asset_id = NULL, updated_at = $1 WHERE photo_asset_id = $2`,
-            [now, asset.id],
-          );
-          await tx.run(`DELETE FROM photo_assets WHERE id = $1 AND event_id = $2`, [asset.id, asset.event_id]);
-        }
-      });
-    };
-
     if (mode === 'remove_from_album') {
-      // Remove only database records & local preview cache; leave ALL Google Drive originals and derivatives untouched.
-      for (const asset of rows) {
-        await this.ctx.db.run(
-          `UPDATE photo_assets SET status = 'deleting', deletion_error = NULL, updated_at = $1 WHERE id = $2`,
-          [now, asset.id],
-        );
-      }
+      await this.markDeletingBatch(rows.map((r) => r.id), now);
       try {
-        await deleteDatabaseRecordsTx(rows);
+        await this.deleteDatabaseRecordsTx(rows);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to clean up album photo data';
-        for (const asset of rows) {
-          await this.ctx.db.run(
-            `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
-            [msg.slice(0, 500), new Date().toISOString(), asset.id],
-          ).catch(() => null);
-        }
+        await this.recordDeletionErrorBatch(rows.map((r) => r.id), msg);
         throw err;
       }
-      await Promise.all(rows.map((asset) => removeLocalPreviewFiles(asset)));
+      await Promise.all(rows.map((asset) => this.removeLocalPreviewFiles(asset)));
       return { deletedCount: rows.length, mode };
     }
 
-    // Permanent deletion: remove original and unshared derivatives from Google Drive, then delete all DB & cache data.
+    // Permanent deletion: gather cross-album siblings with a single query instead of N+1.
     const allTargetsById = new Map<string, MediaAssetRow>();
-    for (const asset of rows) {
-      allTargetsById.set(asset.id, asset);
-      if (asset.storage_object_id) {
-        const siblings = await this.ctx.db.query<MediaAssetRow>(
-          `SELECT * FROM photo_assets
-           WHERE photographer_id = $1 AND storage_object_id = $2 AND deleted_at IS NULL`,
-          [driveOwnerId, asset.storage_object_id],
-        );
-        for (const s of siblings) allTargetsById.set(s.id, s);
-      }
+    for (const asset of rows) allTargetsById.set(asset.id, asset);
+    const selectedStorageIds = Array.from(new Set(rows.map((r) => r.storage_object_id).filter(Boolean)));
+    if (selectedStorageIds.length > 0) {
+      const sp = selectedStorageIds.map((_, i) => `$${i + 2}`).join(', ');
+      const siblings = await this.ctx.db.query<MediaAssetRow>(
+        `SELECT * FROM photo_assets
+         WHERE photographer_id = $1 AND deleted_at IS NULL AND storage_object_id IN (${sp})`,
+        [driveOwnerId, ...selectedStorageIds],
+      );
+      for (const s of siblings) allTargetsById.set(s.id, s);
     }
+
     const targets = Array.from(allTargetsById.values());
     const targetIds = targets.map((t) => t.id);
 
-    for (const t of targets) {
-      await this.ctx.db.run(
-        `UPDATE photo_assets SET status = 'deleting', deletion_error = NULL, updated_at = $1 WHERE id = $2`,
-        [now, t.id],
-      );
+    await this.markDeletingBatch(targetIds, now);
+
+    // Fetch any remaining active variant references for this photographer in ONE query to protect shared Drive objects.
+    const excl = targetIds.map((_, i) => `$${i + 2}`).join(', ');
+    const otherRefs = await this.ctx.db.query<{
+      storage_object_id: string | null;
+      thumbnail_file_id: string | null;
+      preview_file_id: string | null;
+      large_preview_file_id: string | null;
+    }>(
+      `SELECT storage_object_id, thumbnail_file_id, preview_file_id, large_preview_file_id
+       FROM photo_assets
+       WHERE photographer_id = $1 AND deleted_at IS NULL AND id NOT IN (${excl})`,
+      [driveOwnerId, ...targetIds],
+    );
+    const sharedDriveIds = new Set<string>();
+    for (const r of otherRefs) {
+      if (r.storage_object_id) sharedDriveIds.add(r.storage_object_id);
+      if (r.thumbnail_file_id) sharedDriveIds.add(r.thumbnail_file_id);
+      if (r.preview_file_id) sharedDriveIds.add(r.preview_file_id);
+      if (r.large_preview_file_id) sharedDriveIds.add(r.large_preview_file_id);
     }
 
-    const deleteDriveVariantIfUnshared = async (variantId: string | null | undefined) => {
-      if (!variantId) return;
-      const excl = targetIds.map((_, i) => `$${i + 3}`).join(', ');
-      const shared = await this.ctx.db.get<{ id: string }>(
-        `SELECT id FROM photo_assets
-         WHERE photographer_id = $1 AND deleted_at IS NULL
-           AND id NOT IN (${excl})
-           AND (storage_object_id = $2 OR thumbnail_file_id = $2 OR preview_file_id = $2 OR large_preview_file_id = $2)
-         LIMIT 1`,
-        [driveOwnerId, variantId, ...targetIds],
-      );
-      if (!shared) {
-        await this.ctx.storage.deleteObject(driveOwnerId, variantId);
-      }
-    };
-
     const storageIds = Array.from(new Set(targets.map((t) => t.storage_object_id).filter(Boolean)));
-    for (const storageId of storageIds) {
-      try {
+    try {
+      await runThrottled(storageIds, async (storageId) => {
         await this.ctx.storage.deleteObject(driveOwnerId, storageId);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Google Drive delete failed';
-        for (const t of targets.filter((item) => item.storage_object_id === storageId)) {
-          await this.ctx.db.run(
-            `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
-            [msg.slice(0, 500), new Date().toISOString(), t.id],
-          ).catch(() => null);
-        }
-        throw new Error('Could not delete the original photo. Please try again.');
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Drive delete failed';
+      await this.recordDeletionErrorBatch(targetIds, msg);
+      throw err instanceof GoogleDriveApiError && err.httpStatus === 429
+        ? err
+        : new Error('Could not delete the original photo. Please try again.');
+    }
+
+    const derivativeIds = new Set<string>();
+    for (const t of targets) {
+      for (const v of [t.thumbnail_file_id, t.preview_file_id, t.large_preview_file_id]) {
+        if (v && !sharedDriveIds.has(v)) derivativeIds.add(v);
       }
     }
 
     try {
-      for (const t of targets) {
-        await deleteDriveVariantIfUnshared(t.thumbnail_file_id);
-        await deleteDriveVariantIfUnshared(t.preview_file_id);
-        await deleteDriveVariantIfUnshared(t.large_preview_file_id);
-      }
-      await deleteDatabaseRecordsTx(targets);
+      await runThrottled(Array.from(derivativeIds), async (variantId) => {
+        await this.ctx.storage.deleteObject(driveOwnerId, variantId);
+      });
+      await this.deleteDatabaseRecordsTx(targets);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to clean up photo data';
-      for (const t of targets) {
-        await this.ctx.db.run(
-          `UPDATE photo_assets SET deletion_error = $1, updated_at = $2 WHERE id = $3`,
-          [msg.slice(0, 500), new Date().toISOString(), t.id],
-        ).catch(() => null);
-      }
+      await this.recordDeletionErrorBatch(targetIds, msg);
       throw err;
     }
 
-    await Promise.all(targets.map((t) => removeLocalPreviewFiles(t)));
+    await Promise.all(targets.map((t) => this.removeLocalPreviewFiles(t)));
     return { deletedCount: targets.length, mode };
+  }
+
+  async deleteAlbumMediaPermanently(
+    photographerId: string,
+    albumId: string,
+    driveFolderId: string | null,
+  ): Promise<void> {
+    const assets = await this.ctx.db.query<MediaAssetRow>(
+      `SELECT * FROM photo_assets WHERE event_id = $1 AND deleted_at IS NULL`,
+      [albumId],
+    );
+    if (driveFolderId && this.ctx.config.storageMode === 'gdrive') {
+      const storageIds = Array.from(new Set(assets.map((a) => a.storage_object_id).filter(Boolean)));
+      let hasCrossAlbumShared = false;
+      if (storageIds.length > 0) {
+        const sp = storageIds.map((_, i) => `$${i + 3}`).join(', ');
+        const shared = await this.ctx.db.get<{ id: string }>(
+          `SELECT id FROM photo_assets
+           WHERE photographer_id = $1 AND event_id != $2 AND deleted_at IS NULL AND storage_object_id IN (${sp})
+           LIMIT 1`,
+          [photographerId, albumId, ...storageIds],
+        );
+        hasCrossAlbumShared = Boolean(shared);
+      }
+      // Single Drive API call removes the album folder and every child file/derivative cleanly without timeouts.
+      if (!hasCrossAlbumShared) {
+        await this.ctx.storage.deleteObject(photographerId, driveFolderId);
+        await this.deleteDatabaseRecordsTx(assets);
+        await Promise.all(assets.map((t) => this.removeLocalPreviewFiles(t)));
+        return;
+      }
+    }
+    if (assets.length > 0) {
+      await this.deleteMediaItems(
+        photographerId,
+        albumId,
+        assets.map((a) => a.id),
+        'delete_permanently',
+      );
+    }
   }
 }
